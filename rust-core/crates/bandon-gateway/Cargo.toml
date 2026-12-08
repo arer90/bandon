@@ -1,0 +1,13 @@
+[package]
+name = "bandon-gateway"
+version = "0.1.0"
+edition = "2021"
+description = "Sub-millisecond Rust AI Gateway for BandOn (PII masking, ZDR, Jev System One Noul guard, Open-Content whitelist)"
+
+[dependencies]
+axum = "0.8"
+regex = "1.11"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.42", features = ["macros", "rt-multi-thread"] }
+tower-http = { version = "0.6", features = ["cors"] }

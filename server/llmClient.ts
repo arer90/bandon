@@ -1,0 +1,689 @@
+/**
+ * Stateless Direct LLM Adapter — Priority Order:
+ *   1) Local Open-Weight LLM via Ollama (`OLLAMA_HOST`, default http://127.0.0.1:11434)
+ *      or OpenAI-compatible vLLM/llama.cpp (`LOCAL_VLLM_URL`) — $0/token & 0 cross-border transfer!
+ *   2) Cloud Stateless LLM (`OPENAI_API_KEY` or `GEMINI_API_KEY`) — requires provider ZDR contract
+ *   3) Local heuristic fallback (transparently marked `simulated`)
+ */
+import type { PersonalizationPolicy } from '../src/types/bandon';
+import {
+  evaluateLocalModelLicense,
+  sanitizeWritingCoachOutput,
+  WRITING_COACH_JSON_SCHEMA,
+  type LocalLlmStatus,
+} from '../src/engines/localLlm';
+
+export interface StatelessLlmCallResult {
+  mode: 'live_ollama' | 'live_hf' | 'live_vllm' | 'live_openai' | 'live_gemini' | 'simulated';
+  model: string;
+  content?: string;
+  parsed?: unknown;
+  ttftMs?: number;
+  latencyMs: number;
+  error?: string;
+}
+
+const OLLAMA_HOST = process.env.OLLAMA_HOST ?? 'http://127.0.0.1:11434';
+const HF_API_BASE = process.env.HF_API_BASE ?? 'https://router.huggingface.co/v1';
+
+function resolveHfModelId(localAlias: string): string {
+  if (localAlias.toLowerCase().startsWith('gpt-oss')) {
+    return process.env.HF_MODEL_DEEP ?? 'openai/gpt-oss-20b';
+  }
+  return process.env.HF_MODEL_FAST ?? 'Qwen/Qwen3-8B';
+}
+
+function extractFirstJsonObject(raw: string): string {
+  const stripped = raw.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  const start = stripped.indexOf('{');
+  const end = stripped.lastIndexOf('}');
+  if (start >= 0 && end > start) return stripped.slice(start, end + 1);
+  return stripped;
+}
+
+/**
+ * Calls Hugging Face Inference Router (OpenAI-compatible `/chat/completions`) using `HF_TOKEN`.
+ * Automatically powers Qwen/Qwen3-8B and openai/gpt-oss-20b when deployed to Hugging Face Spaces!
+ */
+export async function callHuggingFaceRouterJson(params: {
+  modelAlias: string;
+  systemPrompt: string;
+  userPrompt: string;
+  maxTokens?: number;
+  temperature?: number;
+}): Promise<{ ok: boolean; modelId: string; rawText: string; parsed?: unknown; error?: string }> {
+  const token = process.env.HF_TOKEN?.trim();
+  if (!token) return { ok: false, modelId: params.modelAlias, rawText: '', error: 'HF_TOKEN not set' };
+
+  const primaryId = resolveHfModelId(params.modelAlias);
+  const fallbackId = process.env.HF_MODEL_FAST ?? 'Qwen/Qwen3-8B';
+  const candidates = primaryId === fallbackId ? [primaryId] : [primaryId, fallbackId];
+
+  for (const modelId of candidates) {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 25000);
+      const res = await fetch(`${HF_API_BASE}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          model: modelId,
+          temperature: params.temperature ?? 0.2,
+          max_tokens: params.maxTokens ?? 900,
+          response_format: { type: 'json_object' },
+          messages: [
+            { role: 'system', content: params.systemPrompt },
+            { role: 'user', content: params.userPrompt },
+          ],
+        }),
+        signal: ctrl.signal,
+      });
+      clearTimeout(timer);
+      if (!res.ok) continue;
+
+      const json = (await res.json()) as {
+        choices?: { message?: { content?: string } }[];
+      };
+      const rawText = json.choices?.[0]?.message?.content ?? '';
+      const cleanJson = extractFirstJsonObject(rawText);
+      const parsed = JSON.parse(cleanJson);
+      return { ok: true, modelId: `hf:${modelId}`, rawText: cleanJson, parsed };
+    } catch {
+      // try next candidate
+    }
+  }
+  return { ok: false, modelId: primaryId, rawText: '', error: 'HF Inference Router call failed' };
+}
+
+const RUBRIC_SYSTEM_PREFIX = `You are a strict IELTS/TOEFL/GRE English writing rubric coach.
+Return ONLY valid JSON matching the schema.
+HARD RULES:
+1. Check explicitly whether the essay includes a clear counterargument / concession (e.g., "However", "Although", "Admittedly"). If missing, state it clearly in rubricNotes.task and add a concession in topFixes[0].
+2. EVERY "original", "upgraded", "from", and "to" value MUST be 100% ENGLISH ONLY. NEVER translate English sentences into Korean!
+3. When feedback language is Korean, write ONLY "rubricNotes.*", "topFixes[].reason", and "wordUpgrades[].note" in natural Korean.
+4. For wordUpgrades, ONLY upgrade weak/informal words (e.g., "very good" -> "beneficial", "helps reduce" -> "mitigates", "many people think" -> "proponents argue"). NEVER downgrade strong academic verbs like "prioritize" or "debating".
+5. Do NOT guarantee score increases. Keep phrasing natural (+0.5 band step, no ornate over-editing).`;
+
+// Topic-isolated 1-shot example (museums — intentionally unrelated to energy/tech/education prompts to prevent copy leakage)
+const ONE_SHOT_KO_EXAMPLE = `Example valid JSON output format ONLY (NEVER copy text from this museum example; analyze ONLY the student's actual essay below):
+{
+  "estimatedBand": 6.0,
+  "rubricNotes": {
+    "task": "주장은 분명하나 반대 입장(반론) 검토가 빠져 있어 논리 깊이가 제한됩니다.",
+    "coherence": "문단 전환은 무난하지만 결론이 다소 일반적입니다.",
+    "lexical": "'very good', 'helps keep' 같은 기초 표현을 학술 어휘로 다듬으면 좋습니다.",
+    "grammar": "단문 나열 대신 양보절·분사구문을 1~2회 활용하면 문법 폭이 넓어집니다."
+  },
+  "topFixes": [
+    {
+      "original": "Museums should be free, and it helps keep culture alive for young visitors.",
+      "upgraded": "Although waiving admission fees strains municipal budgets, free museum access broadens cultural participation among young visitors.",
+      "reason": "양보절(Although)로 누락된 반론을 보강하고 구어체 표현을 학술 표현으로 정밀화했습니다."
+    }
+  ],
+  "wordUpgrades": [
+    {
+      "from": "very good",
+      "to": "substantially beneficial",
+      "note": "모호한 구어체 표현을 학술적 형용사로 한 단계 높였습니다."
+    }
+  ]
+}`;
+
+export async function getOllamaServerStatus(): Promise<LocalLlmStatus> {
+  const fallback: LocalLlmStatus = {
+    online: false,
+    endpoint: OLLAMA_HOST,
+    installedModels: [],
+    commercialReadyModels: [],
+    recommendedFast: 'qwen3:8b',
+    recommendedCoach: 'qwen3:8b',
+    recommendedDeep: 'gpt-oss:20b',
+  };
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 1500);
+    const res = await fetch(`${OLLAMA_HOST}/api/tags`, { signal: controller.signal });
+    clearTimeout(timer);
+    if (!res.ok) return fallback;
+
+    const json = (await res.json()) as { models?: { name: string }[] };
+    const installed = (json.models ?? []).map((m) => m.name);
+    const top2 = installed.filter(
+      (m) => m === 'qwen3:8b' || m === 'gpt-oss:20b'
+    );
+
+    return {
+      online: true,
+      endpoint: OLLAMA_HOST,
+      installedModels: top2,
+      commercialReadyModels: top2,
+      recommendedFast: 'qwen3:8b',
+      recommendedCoach: 'qwen3:8b',
+      recommendedDeep: 'gpt-oss:20b',
+    };
+  } catch {
+    if (process.env.HF_TOKEN?.trim()) {
+      return {
+        online: true,
+        endpoint: `Hugging Face Inference (${resolveHfModelId('qwen3:8b')})`,
+        installedModels: ['qwen3:8b', 'gpt-oss:20b'],
+        commercialReadyModels: ['qwen3:8b', 'gpt-oss:20b'],
+        recommendedFast: 'qwen3:8b',
+        recommendedCoach: 'qwen3:8b',
+        recommendedDeep: 'gpt-oss:20b',
+      };
+    }
+    return fallback;
+  }
+}
+
+export async function callLocalOllamaWritingCoach(params: {
+  sanitizedEssay: string;
+  model: string;
+  policy: PersonalizationPolicy;
+  lang: 'ko' | 'en';
+  measureStreamTtft?: boolean;
+}): Promise<StatelessLlmCallResult> {
+  const t0 = performance.now();
+  const maxFixes = params.policy.feedbackDepth === 'top2' ? 2 : 4;
+  const outputLang =
+    params.lang === 'ko'
+      ? 'Korean (STRICTLY Korean for rubricNotes/reason/note; STRICTLY English for original/upgraded/from/to)'
+      : 'English';
+
+  const userPrompt = [
+    params.lang === 'ko' ? ONE_SHOT_KO_EXAMPLE : '',
+    `--- NOW EVALUATE THIS ESSAY ---`,
+    `Exam: ${params.policy.exam}`,
+    `Return at most ${maxFixes} topFixes.`,
+    `Word upgrades: ${params.policy.wordUpgradeEnabled ? '2 items (weak informal words only!)' : 'empty array []'}`,
+    `Feedback language: ${outputLang}`,
+    `Essay:\n"""\n${params.sanitizedEssay}\n"""`,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  // Model-aware optimal Ollama parameters:
+  // - gpt-oss:20b uses `think: 'low'` + `num_predict: 2048` so reasoning never truncates JSON!
+  // - qwen3:* uses `think: false` for fast direct structured output
+  // - non-reasoning models (qwen2.5, mistral, phi3.5) omit `think`
+  const lowerModel = params.model.toLowerCase();
+  const isGptOss = lowerModel.startsWith('gpt-oss');
+  const isQwen3 = lowerModel.startsWith('qwen3');
+
+  const requestBody: Record<string, unknown> = {
+    model: params.model,
+    stream: Boolean(params.measureStreamTtft),
+    format: WRITING_COACH_JSON_SCHEMA,
+    options: {
+      temperature: 0.15,
+      num_predict: isGptOss ? 2048 : 850,
+    },
+    messages: [
+      { role: 'system', content: RUBRIC_SYSTEM_PREFIX },
+      { role: 'user', content: userPrompt },
+    ],
+  };
+
+  if (isGptOss) {
+    requestBody.think = 'low';
+  } else if (isQwen3) {
+    requestBody.think = false;
+  }
+
+  try {
+    const res = await fetch(`${OLLAMA_HOST}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(requestBody),
+    });
+
+    if (!res.ok) {
+      return {
+        mode: 'simulated',
+        model: params.model,
+        latencyMs: Math.round(performance.now() - t0),
+        error: `Ollama HTTP ${res.status}`,
+      };
+    }
+
+    let raw = '';
+    let ttftMs: number | undefined;
+
+    if (params.measureStreamTtft && res.body) {
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = '';
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split('\n');
+        buf = lines.pop() ?? '';
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          try {
+            const chunk = JSON.parse(line) as { message?: { content?: string } };
+            const tok = chunk.message?.content ?? '';
+            if (tok.length > 0) {
+              if (ttftMs === undefined) {
+                ttftMs = Math.round(performance.now() - t0);
+              }
+              raw += tok;
+            }
+          } catch {
+            // ignore partial line
+          }
+        }
+      }
+    } else {
+      const json = (await res.json()) as { message?: { content?: string } };
+      raw = json.message?.content ?? '';
+    }
+
+    const rawParsed = JSON.parse(raw);
+    const parsed = sanitizeWritingCoachOutput(rawParsed);
+
+    return {
+      mode: 'live_ollama',
+      model: params.model,
+      content: raw,
+      parsed,
+      ttftMs,
+      latencyMs: Math.round(performance.now() - t0),
+    };
+  } catch (err) {
+    const hf = await callHuggingFaceRouterJson({
+      modelAlias: params.model,
+      systemPrompt: RUBRIC_SYSTEM_PREFIX,
+      userPrompt,
+      maxTokens: 1100,
+      temperature: 0.15,
+    });
+    if (hf.ok && hf.parsed) {
+      return {
+        mode: 'live_hf',
+        model: hf.modelId,
+        content: hf.rawText,
+        parsed: sanitizeWritingCoachOutput(
+          hf.parsed as Parameters<typeof sanitizeWritingCoachOutput>[0]
+        ),
+        latencyMs: Math.round(performance.now() - t0),
+      };
+    }
+    return {
+      mode: 'simulated',
+      model: params.model,
+      latencyMs: Math.round(performance.now() - t0),
+      error: String(err),
+    };
+  }
+}
+
+export async function callLocalSpeakingCoach(params: {
+  exam: string;
+  prompt: string;
+  transcript: string;
+  model: string;
+  lang: 'ko' | 'en';
+}): Promise<{
+  ok: boolean;
+  modelUsed: string;
+  latencyMs: number;
+  feedback?: {
+    estimatedBand: number;
+    strengthNote: string;
+    improvementNote: string;
+    upgradedAnswer: string;
+    followUpQuestion: string;
+  };
+  error?: string;
+}> {
+  const t0 = performance.now();
+  const schema = {
+    type: 'object',
+    properties: {
+      estimatedBand: { type: 'number' },
+      strengthNote: { type: 'string' },
+      improvementNote: { type: 'string' },
+      upgradedAnswer: {
+        type: 'string',
+        description: 'STRICTLY ENGLISH ONLY natural spoken upgrade (2-3 concise sentences).',
+      },
+      followUpQuestion: {
+        type: 'string',
+        description: 'STRICTLY ENGLISH ONLY natural examiner follow-up question (1 sentence).',
+      },
+    },
+    required: [
+      'estimatedBand',
+      'strengthNote',
+      'improvementNote',
+      'upgradedAnswer',
+      'followUpQuestion',
+    ],
+  };
+
+  const lowerModel = params.model.toLowerCase();
+  const isGptOss = lowerModel.startsWith('gpt-oss');
+  const isQwen3 = lowerModel.startsWith('qwen3');
+
+  const body: Record<string, unknown> = {
+    model: params.model,
+    stream: false,
+    format: schema,
+    options: { temperature: 0.25, num_predict: isGptOss ? 1400 : 600 },
+    messages: [
+      {
+        role: 'system',
+        content: `You are an official ${params.exam.toUpperCase()} Speaking examiner.
+Return strict JSON.
+Rules:
+1. Write strengthNote and improvementNote in ${params.lang === 'ko' ? 'Korean' : 'English'}.
+2. Write upgradedAnswer and followUpQuestion STRICTLY in natural spoken ENGLISH (never Korean).
+3. followUpQuestion must directly reference the candidate's response and sound like a real human examiner.`,
+      },
+      {
+        role: 'user',
+        content: `Examiner Prompt: ${params.prompt}\nCandidate Spoken Answer: ${params.transcript}`,
+      },
+    ],
+  };
+  if (isGptOss) body.think = 'low';
+  else if (isQwen3) body.think = false;
+
+  try {
+    const res = await fetch(`${OLLAMA_HOST}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        modelUsed: params.model,
+        latencyMs: Math.round(performance.now() - t0),
+        error: `Ollama HTTP ${res.status}`,
+      };
+    }
+    const json = (await res.json()) as { message?: { content?: string } };
+    const parsed = JSON.parse(json.message?.content ?? '{}');
+    return {
+      ok: true,
+      modelUsed: params.model,
+      latencyMs: Math.round(performance.now() - t0),
+      feedback: parsed,
+    };
+  } catch (err) {
+    const hf = await callHuggingFaceRouterJson({
+      modelAlias: params.model,
+      systemPrompt: `You are an official ${params.exam.toUpperCase()} Speaking examiner. Return ONLY valid JSON with keys: estimatedBand (number), strengthNote (${params.lang === 'ko' ? 'Korean' : 'English'}), improvementNote (${params.lang === 'ko' ? 'Korean' : 'English'}), upgradedAnswer (ENGLISH ONLY), followUpQuestion (ENGLISH ONLY).`,
+      userPrompt: `Examiner Prompt: ${params.prompt}\nCandidate Spoken Answer: ${params.transcript}`,
+      maxTokens: 700,
+      temperature: 0.25,
+    });
+    if (hf.ok && hf.parsed) {
+      return {
+        ok: true,
+        modelUsed: hf.modelId,
+        latencyMs: Math.round(performance.now() - t0),
+        feedback: hf.parsed as {
+          estimatedBand: number;
+          strengthNote: string;
+          improvementNote: string;
+          upgradedAnswer: string;
+          followUpQuestion: string;
+        },
+      };
+    }
+    return {
+      ok: false,
+      modelUsed: params.model,
+      latencyMs: Math.round(performance.now() - t0),
+      error: String(err),
+    };
+  }
+}
+
+export async function callLocalWeaknessAnalyzer(params: {
+  exam: string;
+  model: string;
+  attempts: {
+    section: string;
+    patternTag: string;
+    correct: boolean;
+    elapsedSec: number;
+    paceLimitSec: number;
+  }[];
+  lang: 'ko' | 'en';
+}): Promise<{
+  ok: boolean;
+  modelUsed: string;
+  latencyMs: number;
+  diagnosis?: {
+    summary: string;
+    topWeakPatterns: { pattern: string; rootCause: string; actionRule: string }[];
+    nextStudyOrder: string;
+  };
+  error?: string;
+}> {
+  const t0 = performance.now();
+  const schema = {
+    type: 'object',
+    properties: {
+      summary: { type: 'string' },
+      topWeakPatterns: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            pattern: { type: 'string' },
+            rootCause: { type: 'string' },
+            actionRule: { type: 'string' },
+          },
+          required: ['pattern', 'rootCause', 'actionRule'],
+        },
+      },
+      nextStudyOrder: { type: 'string' },
+    },
+    required: ['summary', 'topWeakPatterns', 'nextStudyOrder'],
+  };
+
+  const lowerModel = params.model.toLowerCase();
+  const isGptOss = lowerModel.startsWith('gpt-oss');
+  const isQwen3 = lowerModel.startsWith('qwen3');
+
+  const body: Record<string, unknown> = {
+    model: params.model,
+    stream: false,
+    format: schema,
+    options: { temperature: 0.2, num_predict: isGptOss ? 1600 : 700 },
+    messages: [
+      {
+        role: 'system',
+        content: `You are an exam diagnostic analyst for ${params.exam.toUpperCase()}. Analyze the learner's accumulated attempt log (accuracy + elapsedSec vs paceLimitSec) and output strict JSON in ${params.lang === 'ko' ? 'Korean' : 'English'}. Focus on concrete recurring error patterns and exact exam rules to practice next.`,
+      },
+      {
+        role: 'user',
+        content: `Accumulated learner attempts:\n${JSON.stringify(params.attempts, null, 2)}`,
+      },
+    ],
+  };
+  if (isGptOss) body.think = 'low';
+  else if (isQwen3) body.think = false;
+
+  try {
+    const res = await fetch(`${OLLAMA_HOST}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        modelUsed: params.model,
+        latencyMs: Math.round(performance.now() - t0),
+        error: `Ollama HTTP ${res.status}`,
+      };
+    }
+    const json = (await res.json()) as { message?: { content?: string } };
+    const parsed = JSON.parse(json.message?.content ?? '{}');
+    return {
+      ok: true,
+      modelUsed: params.model,
+      latencyMs: Math.round(performance.now() - t0),
+      diagnosis: parsed,
+    };
+  } catch (err) {
+    const hf = await callHuggingFaceRouterJson({
+      modelAlias: params.model,
+      systemPrompt: `You are an exam diagnostic analyst for ${params.exam.toUpperCase()}. Output ONLY valid JSON in ${params.lang === 'ko' ? 'Korean' : 'English'} with keys: summary (string), topWeakPatterns ([{pattern, rootCause, actionRule}]), nextStudyOrder (string).`,
+      userPrompt: `Accumulated learner attempts:\n${JSON.stringify(params.attempts, null, 2)}`,
+      maxTokens: 900,
+      temperature: 0.2,
+    });
+    if (hf.ok && hf.parsed) {
+      return {
+        ok: true,
+        modelUsed: hf.modelId,
+        latencyMs: Math.round(performance.now() - t0),
+        diagnosis: hf.parsed as {
+          summary: string;
+          topWeakPatterns: { pattern: string; rootCause: string; actionRule: string }[];
+          nextStudyOrder: string;
+        },
+      };
+    }
+    return {
+      ok: false,
+      modelUsed: params.model,
+      latencyMs: Math.round(performance.now() - t0),
+      error: String(err),
+    };
+  }
+}
+
+export async function callStatelessWritingLlm(params: {
+  sanitizedEssay: string;
+  policy: PersonalizationPolicy;
+  preferredLocalModel?: string;
+  lang?: 'ko' | 'en';
+}): Promise<StatelessLlmCallResult> {
+  const t0 = performance.now();
+
+  // 1) Try Local Open-Weight Ollama first if running
+  const localStatus = await getOllamaServerStatus();
+  if (localStatus.online && localStatus.commercialReadyModels.length > 0) {
+    const chosen = params.preferredLocalModel ?? localStatus.recommendedCoach;
+    if (evaluateLocalModelLicense(chosen).commercialSafe) {
+      const localRes = await callLocalOllamaWritingCoach({
+        sanitizedEssay: params.sanitizedEssay,
+        model: chosen,
+        policy: params.policy,
+        lang: params.lang ?? 'ko',
+      });
+      if (localRes.mode === 'live_ollama') return localRes;
+    }
+  }
+
+  // 2) Cloud stateless fallback when API keys exist
+  const openaiKey = process.env.OPENAI_API_KEY;
+  const geminiKey = process.env.GEMINI_API_KEY;
+
+  if (openaiKey) {
+    try {
+      const model = process.env.OPENAI_COACH_MODEL ?? 'gpt-4o-mini';
+      const res = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${openaiKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          temperature: 0.2,
+          response_format: { type: 'json_object' },
+          messages: [
+            { role: 'system', content: RUBRIC_SYSTEM_PREFIX },
+            {
+              role: 'user',
+              content: JSON.stringify({
+                exam: params.policy.exam,
+                feedbackDepth: params.policy.feedbackDepth,
+                wordUpgradeEnabled: params.policy.wordUpgradeEnabled,
+                essay: params.sanitizedEssay,
+              }),
+            },
+          ],
+        }),
+      });
+      const json = (await res.json()) as {
+        choices?: { message?: { content?: string } }[];
+      };
+      return {
+        mode: 'live_openai',
+        model,
+        content: json.choices?.[0]?.message?.content,
+        latencyMs: Math.round(performance.now() - t0),
+      };
+    } catch (err) {
+      return {
+        mode: 'simulated',
+        model: 'fallback-local',
+        latencyMs: Math.round(performance.now() - t0),
+        error: String(err),
+      };
+    }
+  }
+
+  if (geminiKey) {
+    try {
+      const model = process.env.GEMINI_COACH_MODEL ?? 'gemini-2.5-flash';
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text: `${RUBRIC_SYSTEM_PREFIX}\n\nExam: ${params.policy.exam}\nDepth: ${params.policy.feedbackDepth}\nEssay:\n${params.sanitizedEssay}`,
+                },
+              ],
+            },
+          ],
+          generationConfig: { responseMimeType: 'application/json' },
+        }),
+      });
+      const json = (await res.json()) as {
+        candidates?: { content?: { parts?: { text?: string }[] } }[];
+      };
+      return {
+        mode: 'live_gemini',
+        model,
+        content: json.candidates?.[0]?.content?.parts?.[0]?.text,
+        latencyMs: Math.round(performance.now() - t0),
+      };
+    } catch (err) {
+      return {
+        mode: 'simulated',
+        model: 'fallback-local',
+        latencyMs: Math.round(performance.now() - t0),
+        error: String(err),
+      };
+    }
+  }
+
+  return {
+    mode: 'simulated',
+    model: 'local-heuristic-preview',
+    latencyMs: Math.round(performance.now() - t0),
+  };
+}

@@ -1,0 +1,15 @@
+{
+  "schema_version": "v1",
+  "name_for_human": "BandOn AI Study Agent",
+  "name_for_model": "bandon_study_agent",
+  "description_for_human": "1:1 Personalized TOEFL 2026, IELTS, and GRE Study Agent with Rubric Evaluation, D-Day Calendar, and 180-Word FSRS Vocab.",
+  "description_for_model": "Use BandOn MCP tools to generate D-Day exam study calendars (.ics), read study rubric docs, look up 180 past-exam academic words, run Jev primitives (noul/choice/score/semantic_find/json_content), and route weak-skill remediation drills.",
+  "auth": {
+    "type": "none"
+  },
+  "mcp": {
+    "transport": "streamable-http",
+    "endpoint": "/mcp",
+    "tunnel_env_var": "TUNNEL_URL"
+  }
+}

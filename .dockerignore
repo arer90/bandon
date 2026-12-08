@@ -1,0 +1,11 @@
+node_modules
+dist
+release-dist
+.git
+.env
+.env.*
+!.env.example
+.DS_Store
+rust-core/target
+**/__pycache__
+*.log

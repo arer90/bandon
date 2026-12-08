@@ -1,0 +1,590 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import type { Express, Response } from 'express';
+import { runJevSystemOne } from '../src/engines/jevSystemOne';
+import { RICH_FSRS_VOCAB_DECK } from '../src/data/vocabBank';
+import { PART_STRATEGY_TIPS } from '../src/data/partTipsAndTemplates';
+import { REMEDIATION_CLINIC_DRILLS } from '../src/data/rubricEvaluation';
+import { runServerGateway } from './gateway';
+
+export interface BandOnAgentSpec {
+  id: string;
+  name: string;
+  role: string;
+  modelPolicy: 'auto' | 'qwen3:8b' | 'gpt-oss:20b';
+  tools: string[];
+  description: string;
+}
+
+export interface AgentSessionEvent {
+  id: string;
+  timestamp: string;
+  type:
+    | 'session.created'
+    | 'agent.turn.started'
+    | 'tool.call'
+    | 'jev.decision'
+    | 'agent.turn.completed'
+    | 'session.steered'
+    | 'session.cancelled';
+  payload: Record<string, unknown>;
+}
+
+export interface AgentSession {
+  id: string;
+  agentId: string;
+  exam: 'toefl2026' | 'ielts' | 'gre';
+  status: 'idle' | 'running' | 'steered' | 'cancelled';
+  steeringDirective: string | null;
+  environment: {
+    workspaceRoot: string;
+    availableFiles: string[];
+    calendarDays: number;
+  };
+  events: AgentSessionEvent[];
+  createdAt: string;
+}
+
+export const BANDON_AGENTS: BandOnAgentSpec[] = [
+  {
+    id: 'agent_diagnostic',
+    name: 'BandOn Diagnostic Agent',
+    role: '15-Min 2-Stage Assessment & Rubric Evaluator',
+    modelPolicy: 'auto',
+    tools: ['jev.score', 'jev.choice', 'bandon_read_study_docs', 'bandon_get_study_calendar'],
+    description: 'Runs 5-form randomized diagnostic and evaluates 4 rubric criteria per skill.',
+  },
+  {
+    id: 'agent_writing_coach',
+    name: 'BandOn Writing & Template Agent',
+    role: 'Rubric Grader & Keyword-Grammar Template Co-Creator',
+    modelPolicy: 'gpt-oss:20b',
+    tools: ['jev.noul', 'jev.score', 'jev.json_content', 'bandon_lookup_vocab', 'web_dictionary_search'],
+    description: 'Grades essays through AI Gateway DLP/guardrails and builds personal templates.',
+  },
+  {
+    id: 'agent_speaking_examiner',
+    name: 'BandOn Speaking Examiner Agent',
+    role: 'CBT Timed Interviewer & Word-Stress Coach',
+    modelPolicy: 'qwen3:8b',
+    tools: ['neural_tts', 'web_speech_stt', 'jev.choice', 'bandon_lookup_vocab'],
+    description: 'Conducts timed CBT speaking interviews with live STT and dynamic follow-ups.',
+  },
+  {
+    id: 'agent_study_planner',
+    name: 'BandOn D-Day Calendar & Remediation Agent',
+    role: 'D-Day Scheduler, Calendar (.ics) & Micro-Drill Router',
+    modelPolicy: 'auto',
+    tools: ['bandon_get_study_calendar', 'jev.semantic_find', 'bandon_read_study_docs'],
+    description: 'Generates personalized D-Day calendars (.ics) and prescribes 20s clinic micro-drills.',
+  },
+];
+
+const sessions = new Map<string, AgentSession>();
+const activeControllers = new Map<string, AbortController>();
+const sseSubscribers = new Map<string, Set<Response>>();
+
+const DOCS_DIR = path.resolve(process.cwd(), 'docs');
+
+export async function listWorkspaceDocFiles(): Promise<{ name: string; bytes: number }[]> {
+  try {
+    const entries = await fs.readdir(DOCS_DIR, { withFileTypes: true });
+    const out: { name: string; bytes: number }[] = [];
+    for (const e of entries) {
+      if (e.isFile() && /\.(md|txt|json)$/i.test(e.name)) {
+        const st = await fs.stat(path.join(DOCS_DIR, e.name));
+        out.push({ name: e.name, bytes: st.size });
+      }
+    }
+    return out.sort((a, b) => a.name.localeCompare(b.name));
+  } catch {
+    return [];
+  }
+}
+
+export async function readWorkspaceDocFile(fileName: string): Promise<{
+  ok: boolean;
+  name: string;
+  preview: string;
+  totalChars: number;
+  error?: string;
+}> {
+  const safeName = path.basename(fileName);
+  if (!/\.(md|txt|json)$/i.test(safeName)) {
+    return { ok: false, name: safeName, preview: '', totalChars: 0, error: 'Unsupported file type' };
+  }
+  const fullPath = path.resolve(DOCS_DIR, safeName);
+  if (!fullPath.startsWith(`${DOCS_DIR}${path.sep}`)) {
+    return { ok: false, name: safeName, preview: '', totalChars: 0, error: 'Path traversal blocked' };
+  }
+  try {
+    const content = await fs.readFile(fullPath, 'utf8');
+    return {
+      ok: true,
+      name: safeName,
+      preview: content.slice(0, 1800),
+      totalChars: content.length,
+    };
+  } catch {
+    return { ok: false, name: safeName, preview: '', totalChars: 0, error: 'File not found in docs/' };
+  }
+}
+
+export interface StudyCalendarEvent {
+  day: number;
+  dateIso: string;
+  title: string;
+  skill: string;
+  durationMin: number;
+  focusRule: string;
+}
+
+export function generateStudyCalendar(params: {
+  exam: string;
+  daysUntilExam: number;
+  weakSkill: string;
+}): StudyCalendarEvent[] {
+  const days = Math.min(14, Math.max(3, params.daysUntilExam || 7));
+  const now = new Date();
+  const plan: StudyCalendarEvent[] = [];
+
+  for (let i = 0; i < days; i += 1) {
+    const d = new Date(now.getTime() + i * 86400_000);
+    const dateIso = d.toISOString().slice(0, 10);
+    const isFinalDay = i === days - 1;
+    const isMockDay = i === Math.floor(days / 2) || i === days - 2;
+
+    if (isFinalDay) {
+      plan.push({
+        day: i + 1,
+        dateIso,
+        title: `[${params.exam.toUpperCase()}] D-Day 최종 1페이지 템플릿·오답 룰 점검`,
+        skill: 'all',
+        durationMin: 45,
+        focusRule: '새 단어 암기 중단 → 개인 템플릿 4슬롯 + 취약 클리닉 복습',
+      });
+    } else if (isMockDay) {
+      plan.push({
+        day: i + 1,
+        dateIso,
+        title: `[${params.exam.toUpperCase()}] 실전 모의고사 세트 #${i + 1} (무힌트 타임드)`,
+        skill: 'mock',
+        durationMin: 90,
+        focusRule: '실제 CBT 시간 제한 완주 후 4대 평가 항목표 자동 갱신',
+      });
+    } else if (i % 2 === 0) {
+      plan.push({
+        day: i + 1,
+        dateIso,
+        title: `[${params.exam.toUpperCase()}] 취약 집중 (${params.weakSkill.toUpperCase()}) + 20초 교정 클리닉`,
+        skill: params.weakSkill,
+        durationMin: 60,
+        focusRule: `대시보드 취약 항목 우선 보완 + FSRS 기출 어휘 15단어`,
+      });
+    } else {
+      plan.push({
+        day: i + 1,
+        dateIso,
+        title: `[${params.exam.toUpperCase()}] Writing/Speaking 개인 키워드 템플릿 훈련`,
+        skill: 'writing/speaking',
+        durationMin: 50,
+        focusRule: '내 키워드·문법 뼈대로 빈 에디터 작성 + 45초 자동 타이머 발화',
+      });
+    }
+  }
+  return plan;
+}
+
+export function buildIcsCalendarFile(events: StudyCalendarEvent[], exam: string): string {
+  const lines = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//BandOn AI Study Agent//AX School//EN',
+    `X-WR-CALNAME:BandOn ${exam.toUpperCase()} Study Plan`,
+  ];
+  for (const ev of events) {
+    const dt = ev.dateIso.replace(/-/g, '');
+    lines.push(
+      'BEGIN:VEVENT',
+      `UID:bandon-${exam}-day${ev.day}@bandon.demo`,
+      `DTSTART;VALUE=DATE:${dt}`,
+      `SUMMARY:${ev.title}`,
+      `DESCRIPTION:${ev.focusRule} (${ev.durationMin} min)`,
+      'END:VEVENT'
+    );
+  }
+  lines.push('END:VCALENDAR');
+  return `${lines.join('\r\n')}\r\n`;
+}
+
+export async function runExternalWebAndDictLookup(query: string): Promise<{
+  query: string;
+  source: string;
+  liveExternalApi: boolean;
+  definition: string;
+  phonetic?: string;
+  example?: string;
+  bandonMatches: { word: string; ko: string; collocations: string[] }[];
+}> {
+  const clean = query.trim().toLowerCase();
+  const singleWord = clean.split(/\s+/)[0] || 'mitigate';
+
+  // Local 180-word FSRS bank matches
+  const bandonMatches = RICH_FSRS_VOCAB_DECK.filter(
+    (v) =>
+      v.word.toLowerCase().includes(singleWord) ||
+      v.meaning.ko.includes(clean) ||
+      v.synonyms.some((s) => s.toLowerCase().includes(singleWord))
+  )
+    .slice(0, 4)
+    .map((v) => ({ word: v.word, ko: v.meaning.ko, collocations: v.collocations }));
+
+  // Live External Dictionary API fetch (`dictionaryapi.dev`) with timeout & fallback
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 3500);
+    const resp = await fetch(
+      `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(singleWord)}`,
+      { signal: ctrl.signal }
+    );
+    clearTimeout(timer);
+    if (resp.ok) {
+      const arr = (await resp.json()) as {
+        phonetic?: string;
+        meanings?: { definitions?: { definition?: string; example?: string }[] }[];
+      }[];
+      const first = arr[0];
+      const def = first?.meanings?.[0]?.definitions?.[0];
+      if (def?.definition) {
+        return {
+          query: clean,
+          source: 'Free Dictionary External REST API (dictionaryapi.dev)',
+          liveExternalApi: true,
+          definition: def.definition,
+          phonetic: first.phonetic,
+          example: def.example,
+          bandonMatches,
+        };
+      }
+    }
+  } catch {
+    // Graceful offline fallback below
+  }
+
+  const localExact = RICH_FSRS_VOCAB_DECK.find((v) => v.word.toLowerCase() === singleWord);
+  return {
+    query: clean,
+    source: 'BandOn Local Academic Dictionary (Offline Fallback)',
+    liveExternalApi: false,
+    definition: localExact
+      ? `${localExact.meaning.en} (${localExact.meaning.ko})`
+      : `Academic search fallback for "${clean}" — matched ${bandonMatches.length} BandOn study entries.`,
+    phonetic: localExact?.ipa,
+    example: localExact?.exampleSentence,
+    bandonMatches,
+  };
+}
+
+function emitSessionEvent(
+  session: AgentSession,
+  type: AgentSessionEvent['type'],
+  payload: Record<string, unknown>
+) {
+  const ev: AgentSessionEvent = {
+    id: `ev_${crypto.randomBytes(3).toString('hex')}`,
+    timestamp: new Date().toLocaleTimeString('en-GB', { hour12: false }),
+    type,
+    payload,
+  };
+  session.events.push(ev);
+  const subs = sseSubscribers.get(session.id);
+  if (subs) {
+    const dataStr = `event: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`;
+    for (const res of subs) {
+      try {
+        res.write(dataStr);
+      } catch {
+        subs.delete(res);
+      }
+    }
+  }
+  return ev;
+}
+
+export function mountAgentApiRoutes(app: Express) {
+  // 1. Agents Registry
+  app.get('/api/v1/agents', (_req, res) => {
+    res.json({ ok: true, count: BANDON_AGENTS.length, agents: BANDON_AGENTS });
+  });
+
+  // 2. Create Stateful Session (attached to workspace environment + files + calendar)
+  app.post('/api/v1/sessions', async (req, res) => {
+    const { agentId, exam, daysUntilExam } = req.body ?? {};
+    const validAgent = BANDON_AGENTS.find((a) => a.id === agentId) ?? BANDON_AGENTS[0];
+    const examTrack =
+      exam === 'ielts' || exam === 'gre' || exam === 'toefl2026' ? exam : 'toefl2026';
+    const files = await listWorkspaceDocFiles();
+    const id = `sess_${crypto.randomBytes(4).toString('hex')}`;
+
+    const session: AgentSession = {
+      id,
+      agentId: validAgent.id,
+      exam: examTrack,
+      status: 'idle',
+      steeringDirective: null,
+      environment: {
+        workspaceRoot: 'docs/',
+        availableFiles: files.map((f) => f.name),
+        calendarDays: Number(daysUntilExam ?? 7),
+      },
+      events: [],
+      createdAt: new Date().toISOString(),
+    };
+    sessions.set(id, session);
+    emitSessionEvent(session, 'session.created', {
+      agentId: validAgent.id,
+      exam: examTrack,
+      attachedFiles: session.environment.availableFiles.length,
+    });
+    res.status(201).json({ ok: true, session });
+  });
+
+  // 3. Get Session State
+  app.get('/api/v1/sessions/:id', (req, res) => {
+    const session = sessions.get(req.params.id);
+    if (!session) {
+      res.status(404).json({ ok: false, error: 'Session not found' });
+      return;
+    }
+    res.json({ ok: true, session });
+  });
+
+  // 4. Live Server-Sent Events (SSE) Stream for a Session
+  app.get('/api/v1/sessions/:id/events', (req, res) => {
+    const session = sessions.get(req.params.id);
+    if (!session) {
+      res.status(404).json({ ok: false, error: 'Session not found' });
+      return;
+    }
+    if (req.query.format === 'json') {
+      res.json({ ok: true, sessionId: session.id, events: session.events });
+      return;
+    }
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+
+    for (const ev of session.events) {
+      res.write(`event: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`);
+    }
+    if (!sseSubscribers.has(session.id)) sseSubscribers.set(session.id, new Set());
+    sseSubscribers.get(session.id)!.add(res);
+
+    req.on('close', () => {
+      sseSubscribers.get(session.id)?.delete(res);
+    });
+  });
+
+  // 5. Run Agent Turn (Protected by AI Gateway + Jev Primitives + Tool Calls + AbortController!)
+  app.post('/api/v1/sessions/:id/turns', async (req, res) => {
+    const session = sessions.get(req.params.id);
+    if (!session) {
+      res.status(404).json({ ok: false, error: 'Session not found' });
+      return;
+    }
+    const { message, model } = req.body ?? {};
+    const userMsg = String(message ?? 'Analyze my weakest area and schedule next 5 days');
+    const controller = new AbortController();
+    activeControllers.set(session.id, controller);
+    session.status = 'running';
+
+    emitSessionEvent(session, 'agent.turn.started', {
+      message: userMsg,
+      steeringDirective: session.steeringDirective,
+    });
+
+    const combinedPrompt = session.steeringDirective
+      ? `[STEERING OVERRIDE: ${session.steeringDirective}]\n${userMsg}`
+      : userMsg;
+
+    // Run through real AI Gateway (Rate-Limit + DLP + Prompt-Injection Noul Guard + Cache + Auto-Routing)
+    const gwResult = await runServerGateway({
+      clientKey: req.ip || 'local',
+      route: `/api/v1/sessions/${session.id}/turns`,
+      exam: session.exam,
+      taskType: 'agent_turn',
+      requestedModel: model ? String(model) : 'auto',
+      rawInput: combinedPrompt,
+      primaryExecutor: async (sanitized, routedModel) => {
+        if (controller.signal.aborted) throw new Error('Turn cancelled by user');
+
+        // Jev Semantic Find across 180 vocab + 16 tips + 11 clinic drills
+        const sem = runJevSystemOne({
+          primitive: 'semantic_find',
+          task: 'retrieve_study_assets',
+          state: { query: sanitized, topK: 3 },
+          question: 'Find the most relevant BandOn tips, clinic drills, or academic vocabulary.',
+        });
+        emitSessionEvent(session, 'jev.decision', {
+          primitive: 'semantic_find',
+          confidence: sem.confidence,
+          topMatch: sem.decision,
+        });
+
+        // Jev Choice to route optimal action
+        const routeChoice = runJevSystemOne({
+          primitive: 'choice',
+          task: 'next_action_router',
+          state: { skill: 'writing', elapsedSec: 50, text: sanitized },
+          question: 'Choose the highest-leverage next study module.',
+          options: ['Writing Concession Clinic', 'Speaking 45s Auto-Timer', 'RC Contrast Drill', 'FSRS Vocab 180'],
+        });
+        emitSessionEvent(session, 'jev.decision', {
+          primitive: 'choice',
+          decision: routeChoice.decision,
+          confidence: routeChoice.confidence,
+        });
+
+        // Tool call: generate D-Day calendar snippet
+        const cal = generateStudyCalendar({
+          exam: session.exam,
+          daysUntilExam: session.environment.calendarDays,
+          weakSkill: session.steeringDirective ? 'writing' : 'reading',
+        });
+        emitSessionEvent(session, 'tool.call', {
+          tool: 'bandon_get_study_calendar',
+          scheduledDays: cal.length,
+        });
+
+        return {
+          routedModel,
+          reply: session.steeringDirective
+            ? `[Steering 반영됨: "${session.steeringDirective}"] ${routeChoice.decision}로 즉시 전환했습니다. 관련 학습 자산 ${sem.matches?.length ?? 0}건과 ${cal.length}일 캘린더를 갱신했습니다.`
+            : `AI Gateway(${routedModel}) + Jev 분석 완료: 추천 다음 훈련은 '${routeChoice.decision}' (신뢰도 ${Math.round((routeChoice.confidence ?? 0.8) * 100)}%)이며, ${cal.length}일 D-Day 캘린더가 준비되었습니다.`,
+          recommendedAction: String(routeChoice.decision),
+          confidence: routeChoice.confidence ?? 0.82,
+          semanticMatches: sem.matches ?? [],
+          calendarPreview: cal.slice(0, 3),
+          tipsCount: PART_STRATEGY_TIPS.length,
+          clinicCount: REMEDIATION_CLINIC_DRILLS.length,
+        };
+      },
+      fallbackExecutor: () => ({
+        routedModel: 'rule-fallback',
+        reply: 'Fallback mode activated: review top-priority weak rubric criterion in Prescriptions.',
+        recommendedAction: 'Writing Concession Clinic',
+        confidence: 0.78,
+        semanticMatches: [] as { id: string; type: string; title: string; snippet: string; score: number }[],
+        calendarPreview: generateStudyCalendar({ exam: session.exam, daysUntilExam: 5, weakSkill: 'writing' }).slice(0, 3),
+        tipsCount: PART_STRATEGY_TIPS.length,
+        clinicCount: REMEDIATION_CLINIC_DRILLS.length,
+      }),
+    });
+
+    activeControllers.delete(session.id);
+
+    if (!gwResult.ok) {
+      session.status = 'idle';
+      res.status(gwResult.statusCode).json({ ok: false, error: gwResult.error, gatewayMeta: gwResult.meta });
+      return;
+    }
+
+    if (controller.signal.aborted) {
+      session.status = 'cancelled';
+      res.status(499).json({ ok: false, cancelled: true, gatewayMeta: gwResult.meta });
+      return;
+    }
+
+    session.status = 'idle';
+    emitSessionEvent(session, 'agent.turn.completed', {
+      routedModel: gwResult.meta.routedModel,
+      cacheStatus: gwResult.meta.cacheStatus,
+      dlpRedactions: gwResult.meta.dlpRedactions,
+    });
+
+    res.json({
+      ok: true,
+      sessionId: session.id,
+      gatewayMeta: gwResult.meta,
+      output: gwResult.data,
+      events: session.events.slice(-8),
+    });
+  });
+
+  // 6. Steering: Live-Redirect an Active Session
+  app.post('/api/v1/sessions/:id/steer', (req, res) => {
+    const session = sessions.get(req.params.id);
+    if (!session) {
+      res.status(404).json({ ok: false, error: 'Session not found' });
+      return;
+    }
+    const directive = String(req.body?.directive ?? '').trim();
+    if (!directive) {
+      res.status(400).json({ ok: false, error: 'directive is required' });
+      return;
+    }
+    session.steeringDirective = directive;
+    session.status = 'steered';
+    const ev = emitSessionEvent(session, 'session.steered', { directive });
+    res.json({ ok: true, session, event: ev });
+  });
+
+  // 7. Cancelling: Abort In-Flight Agent Execution
+  app.post('/api/v1/sessions/:id/cancel', (req, res) => {
+    const session = sessions.get(req.params.id);
+    if (!session) {
+      res.status(404).json({ ok: false, error: 'Session not found' });
+      return;
+    }
+    const ctrl = activeControllers.get(session.id);
+    if (ctrl) {
+      ctrl.abort();
+      activeControllers.delete(session.id);
+    }
+    session.status = 'cancelled';
+    const ev = emitSessionEvent(session, 'session.cancelled', {
+      reason: String(req.body?.reason ?? 'Cancelled by learner'),
+    });
+    res.json({ ok: true, session, event: ev });
+  });
+
+  // 8. Environment Files Tool (Sandboxed File Reader for docs/)
+  app.get('/api/v1/environments/files', async (_req, res) => {
+    const files = await listWorkspaceDocFiles();
+    res.json({ ok: true, root: 'docs/', files });
+  });
+
+  app.get('/api/v1/environments/files/:name', async (req, res) => {
+    const out = await readWorkspaceDocFile(req.params.name);
+    res.status(out.ok ? 200 : 404).json(out);
+  });
+
+  // 9. Study Calendar Tool (JSON + Standard .ics Download for Apple/Google Calendar!)
+  app.get('/api/v1/tools/calendar', (req, res) => {
+    const exam = String(req.query.exam ?? 'toefl2026');
+    const days = Number(req.query.days ?? 7);
+    const weakSkill = String(req.query.weak ?? 'writing');
+    const events = generateStudyCalendar({ exam, daysUntilExam: days, weakSkill });
+    res.json({ ok: true, exam, days: events.length, events });
+  });
+
+  app.get('/api/v1/tools/calendar.ics', (req, res) => {
+    const exam = String(req.query.exam ?? 'toefl2026');
+    const days = Number(req.query.days ?? 7);
+    const weakSkill = String(req.query.weak ?? 'writing');
+    const events = generateStudyCalendar({ exam, daysUntilExam: days, weakSkill });
+    const ics = buildIcsCalendarFile(events, exam);
+    res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="bandon-${exam}-plan.ics"`);
+    res.send(ics);
+  });
+
+  // 10. External Web / Dictionary API Search Tool
+  app.get('/api/v1/tools/web-search', async (req, res) => {
+    const q = String(req.query.q ?? 'mitigate');
+    const out = await runExternalWebAndDictLookup(q);
+    res.json({ ok: true, ...out });
+  });
+}

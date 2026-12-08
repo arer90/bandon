@@ -1,0 +1,22 @@
+# Dependencies
+node_modules/
+
+# Build & Release outputs
+dist/
+release-dist/
+
+# Secrets & Environment
+.env
+.env.*
+!.env.example
+
+# OS & Logs
+.DS_Store
+*.log
+npm-debug.log*
+
+# Rust / Python build artifacts
+rust-core/target/
+**/__pycache__/
+*.pyc
+.venv/
