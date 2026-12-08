@@ -14,7 +14,14 @@ import {
 } from '../src/engines/localLlm';
 
 export interface StatelessLlmCallResult {
-  mode: 'live_ollama' | 'live_hf' | 'live_vllm' | 'live_openai' | 'live_gemini' | 'simulated';
+  mode:
+    | 'live_ollama'
+    | 'live_groq'
+    | 'live_gemini'
+    | 'live_hf'
+    | 'live_vllm'
+    | 'live_openai'
+    | 'simulated';
   model: string;
   content?: string;
   parsed?: unknown;
@@ -25,6 +32,175 @@ export interface StatelessLlmCallResult {
 
 const OLLAMA_HOST = process.env.OLLAMA_HOST ?? 'http://127.0.0.1:11434';
 const HF_API_BASE = process.env.HF_API_BASE ?? 'https://router.huggingface.co/v1';
+const GROQ_API_BASE = process.env.GROQ_API_BASE ?? 'https://api.groq.com/openai/v1';
+
+export function hasAnyCloudFreeKey(): boolean {
+  return Boolean(
+    process.env.GROQ_API_KEY?.trim() ||
+      process.env.GEMINI_API_KEY?.trim() ||
+      process.env.HF_TOKEN?.trim()
+  );
+}
+
+/**
+ * Unified Free-Tier Cloud LLM JSON Router (used automatically when local Ollama is offline, e.g. on Render Free):
+ *   1) Groq API (`GROQ_API_KEY`) — no credit card required, ultra-fast open-weight models
+ *   2) Google AI Studio (`GEMINI_API_KEY`) — no credit card required, gemini-2.5-flash JSON mode
+ *   3) Hugging Face Inference Router (`HF_TOKEN`) — fallback if credits/PRO available
+ */
+export async function callCloudFreeLlmJson(params: {
+  modelAlias: string;
+  systemPrompt: string;
+  userPrompt: string;
+  maxTokens?: number;
+  temperature?: number;
+}): Promise<{
+  ok: boolean;
+  provider: 'live_groq' | 'live_gemini' | 'live_hf' | 'none';
+  modelId: string;
+  rawText: string;
+  parsed?: unknown;
+  error?: string;
+}> {
+  const errors: string[] = [];
+
+  // 1) Groq Free Tier (OpenAI-compatible)
+  const groqKey = process.env.GROQ_API_KEY?.trim();
+  if (groqKey) {
+    const isDeep = params.modelAlias.toLowerCase().startsWith('gpt-oss');
+    const customGroq = process.env.GROQ_MODEL?.trim();
+    const groqCandidates = Array.from(
+      new Set(
+        [
+          customGroq,
+          ...(isDeep
+            ? ['openai/gpt-oss-20b', 'llama-3.3-70b-versatile', 'qwen/qwen3-32b']
+            : ['llama-3.3-70b-versatile', 'openai/gpt-oss-20b', 'qwen/qwen3-32b']),
+        ].filter(Boolean) as string[]
+      )
+    );
+
+    for (const modelId of groqCandidates) {
+      try {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 25000);
+        const res = await fetch(`${GROQ_API_BASE}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${groqKey}`,
+          },
+          body: JSON.stringify({
+            model: modelId,
+            temperature: params.temperature ?? 0.2,
+            max_tokens: Math.max(params.maxTokens ?? 1400, 1200),
+            messages: [
+              { role: 'system', content: params.systemPrompt },
+              { role: 'user', content: params.userPrompt },
+            ],
+          }),
+          signal: ctrl.signal,
+        });
+        clearTimeout(timer);
+        if (!res.ok) {
+          const errBody = await res.text().catch(() => '');
+          errors.push(`Groq HTTP ${res.status} (${modelId}): ${errBody.slice(0, 140)}`);
+          continue;
+        }
+        const json = (await res.json()) as {
+          choices?: { message?: { content?: string } }[];
+        };
+        const rawText = json.choices?.[0]?.message?.content ?? '';
+        const cleanJson = extractFirstJsonObject(rawText);
+        const parsed = JSON.parse(cleanJson);
+        return {
+          ok: true,
+          provider: 'live_groq',
+          modelId: `groq:${modelId}`,
+          rawText: cleanJson,
+          parsed,
+        };
+      } catch (e) {
+        errors.push(`Groq error (${modelId}): ${String(e).slice(0, 120)}`);
+      }
+    }
+  }
+
+  // 2) Google AI Studio Gemini Free Tier
+  const geminiKey = process.env.GEMINI_API_KEY?.trim();
+  if (geminiKey) {
+    const customGemini = process.env.GEMINI_COACH_MODEL?.trim();
+    const geminiCandidates = Array.from(
+      new Set([customGemini, 'gemini-2.5-flash', 'gemini-2.0-flash'].filter(Boolean) as string[])
+    );
+
+    for (const modelId of geminiCandidates) {
+      try {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 25000);
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${encodeURIComponent(geminiKey)}`;
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: params.systemPrompt }] },
+            contents: [{ role: 'user', parts: [{ text: params.userPrompt }] }],
+            generationConfig: {
+              temperature: params.temperature ?? 0.2,
+              maxOutputTokens: Math.max(params.maxTokens ?? 1400, 1200),
+              responseMimeType: 'application/json',
+            },
+          }),
+          signal: ctrl.signal,
+        });
+        clearTimeout(timer);
+        if (!res.ok) {
+          const errBody = await res.text().catch(() => '');
+          errors.push(`Gemini HTTP ${res.status} (${modelId}): ${errBody.slice(0, 140)}`);
+          continue;
+        }
+        const json = (await res.json()) as {
+          candidates?: { content?: { parts?: { text?: string }[] } }[];
+        };
+        const rawText = json.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
+        const cleanJson = extractFirstJsonObject(rawText);
+        const parsed = JSON.parse(cleanJson);
+        return {
+          ok: true,
+          provider: 'live_gemini',
+          modelId: `gemini:${modelId}`,
+          rawText: cleanJson,
+          parsed,
+        };
+      } catch (e) {
+        errors.push(`Gemini error (${modelId}): ${String(e).slice(0, 120)}`);
+      }
+    }
+  }
+
+  // 3) Hugging Face Inference Router
+  if (process.env.HF_TOKEN?.trim()) {
+    const hf = await callHuggingFaceRouterJson(params);
+    if (hf.ok && hf.parsed) {
+      return {
+        ok: true,
+        provider: 'live_hf',
+        modelId: hf.modelId,
+        rawText: hf.rawText,
+        parsed: hf.parsed,
+      };
+    }
+    if (hf.error) errors.push(hf.error);
+  }
+
+  return {
+    ok: false,
+    provider: 'none',
+    modelId: params.modelAlias,
+    rawText: '',
+    error: errors.join(' | ') || 'No cloud LLM key configured (set GROQ_API_KEY or GEMINI_API_KEY)',
+  };
+}
 
 function resolveHfModelId(localAlias: string): string {
   if (localAlias.toLowerCase().startsWith('gpt-oss')) {
@@ -180,6 +356,28 @@ export async function getOllamaServerStatus(): Promise<LocalLlmStatus> {
       recommendedDeep: 'gpt-oss:20b',
     };
   } catch {
+    if (process.env.GROQ_API_KEY?.trim()) {
+      return {
+        online: true,
+        endpoint: `Groq Free API (${process.env.GROQ_MODEL ?? 'llama-3.3-70b / gpt-oss-20b'})`,
+        installedModels: ['qwen3:8b', 'gpt-oss:20b'],
+        commercialReadyModels: ['qwen3:8b', 'gpt-oss:20b'],
+        recommendedFast: 'qwen3:8b',
+        recommendedCoach: 'qwen3:8b',
+        recommendedDeep: 'gpt-oss:20b',
+      };
+    }
+    if (process.env.GEMINI_API_KEY?.trim()) {
+      return {
+        online: true,
+        endpoint: `Google Gemini Free API (${process.env.GEMINI_COACH_MODEL ?? 'gemini-2.5-flash'})`,
+        installedModels: ['qwen3:8b', 'gpt-oss:20b'],
+        commercialReadyModels: ['qwen3:8b', 'gpt-oss:20b'],
+        recommendedFast: 'qwen3:8b',
+        recommendedCoach: 'qwen3:8b',
+        recommendedDeep: 'gpt-oss:20b',
+      };
+    }
     if (process.env.HF_TOKEN?.trim()) {
       return {
         online: true,
@@ -311,20 +509,20 @@ export async function callLocalOllamaWritingCoach(params: {
       latencyMs: Math.round(performance.now() - t0),
     };
   } catch (err) {
-    const hf = await callHuggingFaceRouterJson({
+    const cloud = await callCloudFreeLlmJson({
       modelAlias: params.model,
       systemPrompt: RUBRIC_SYSTEM_PREFIX,
       userPrompt,
-      maxTokens: 1100,
+      maxTokens: 1300,
       temperature: 0.15,
     });
-    if (hf.ok && hf.parsed) {
+    if (cloud.ok && cloud.parsed && cloud.provider !== 'none') {
       return {
-        mode: 'live_hf',
-        model: hf.modelId,
-        content: hf.rawText,
+        mode: cloud.provider,
+        model: cloud.modelId,
+        content: cloud.rawText,
         parsed: sanitizeWritingCoachOutput(
-          hf.parsed as Parameters<typeof sanitizeWritingCoachOutput>[0]
+          cloud.parsed as Parameters<typeof sanitizeWritingCoachOutput>[0]
         ),
         latencyMs: Math.round(performance.now() - t0),
       };
@@ -333,7 +531,7 @@ export async function callLocalOllamaWritingCoach(params: {
       mode: 'simulated',
       model: params.model,
       latencyMs: Math.round(performance.now() - t0),
-      error: process.env.HF_TOKEN?.trim() ? hf.error : String(err),
+      error: hasAnyCloudFreeKey() ? cloud.error : String(err),
     };
   }
 }
@@ -433,19 +631,19 @@ Rules:
       feedback: parsed,
     };
   } catch (err) {
-    const hf = await callHuggingFaceRouterJson({
+    const cloud = await callCloudFreeLlmJson({
       modelAlias: params.model,
       systemPrompt: `You are an official ${params.exam.toUpperCase()} Speaking examiner. Return ONLY valid JSON with keys: estimatedBand (number), strengthNote (${params.lang === 'ko' ? 'Korean' : 'English'}), improvementNote (${params.lang === 'ko' ? 'Korean' : 'English'}), upgradedAnswer (ENGLISH ONLY), followUpQuestion (ENGLISH ONLY).`,
       userPrompt: `Examiner Prompt: ${params.prompt}\nCandidate Spoken Answer: ${params.transcript}`,
-      maxTokens: 700,
+      maxTokens: 900,
       temperature: 0.25,
     });
-    if (hf.ok && hf.parsed) {
+    if (cloud.ok && cloud.parsed) {
       return {
         ok: true,
-        modelUsed: hf.modelId,
+        modelUsed: cloud.modelId,
         latencyMs: Math.round(performance.now() - t0),
-        feedback: hf.parsed as {
+        feedback: cloud.parsed as {
           estimatedBand: number;
           strengthNote: string;
           improvementNote: string;
@@ -458,7 +656,7 @@ Rules:
       ok: false,
       modelUsed: params.model,
       latencyMs: Math.round(performance.now() - t0),
-      error: process.env.HF_TOKEN?.trim() ? hf.error : String(err),
+      error: hasAnyCloudFreeKey() ? cloud.error : String(err),
     };
   }
 }
@@ -553,19 +751,19 @@ export async function callLocalWeaknessAnalyzer(params: {
       diagnosis: parsed,
     };
   } catch (err) {
-    const hf = await callHuggingFaceRouterJson({
+    const cloud = await callCloudFreeLlmJson({
       modelAlias: params.model,
       systemPrompt: `You are an exam diagnostic analyst for ${params.exam.toUpperCase()}. Output ONLY valid JSON in ${params.lang === 'ko' ? 'Korean' : 'English'} with keys: summary (string), topWeakPatterns ([{pattern, rootCause, actionRule}]), nextStudyOrder (string).`,
       userPrompt: `Accumulated learner attempts:\n${JSON.stringify(params.attempts, null, 2)}`,
-      maxTokens: 900,
+      maxTokens: 1000,
       temperature: 0.2,
     });
-    if (hf.ok && hf.parsed) {
+    if (cloud.ok && cloud.parsed) {
       return {
         ok: true,
-        modelUsed: hf.modelId,
+        modelUsed: cloud.modelId,
         latencyMs: Math.round(performance.now() - t0),
-        diagnosis: hf.parsed as {
+        diagnosis: cloud.parsed as {
           summary: string;
           topWeakPatterns: { pattern: string; rootCause: string; actionRule: string }[];
           nextStudyOrder: string;
@@ -576,7 +774,7 @@ export async function callLocalWeaknessAnalyzer(params: {
       ok: false,
       modelUsed: params.model,
       latencyMs: Math.round(performance.now() - t0),
-      error: process.env.HF_TOKEN?.trim() ? hf.error : String(err),
+      error: hasAnyCloudFreeKey() ? cloud.error : String(err),
     };
   }
 }
@@ -600,7 +798,14 @@ export async function callStatelessWritingLlm(params: {
         policy: params.policy,
         lang: params.lang ?? 'ko',
       });
-      if (localRes.mode === 'live_ollama' || localRes.mode === 'live_hf') return localRes;
+      if (
+        localRes.mode === 'live_ollama' ||
+        localRes.mode === 'live_groq' ||
+        localRes.mode === 'live_gemini' ||
+        localRes.mode === 'live_hf'
+      ) {
+        return localRes;
+      }
     }
   }
 

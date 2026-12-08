@@ -37,15 +37,16 @@
 - **프론트엔드 CBT 학습 경험 전체 (`src/`):**
   - 첫 화면 시험(TOEFL 2026 · IELTS · GRE) 및 집중 영역 잠금, 5단계 기간별 로드맵(`5d` · `7d` · `2w` · `1m` · `3m`), 다크/라이트 모드 · 한/영 전환 · 큰 글씨 접근성 · `BandOn Demo` 로고 홈 복귀 · `[초기화]` 버튼
   - **5종 랜덤 2단계 15분 진단** (`Form A~E` × 16개 신경망 사람 음성 MP3)
-  - **실전 학습:** TOEFL LC 100% 객관식, RC/LC 세부 유형 필터, 빈 에디터 Writing + AI 키워드 템플릿 생성기, 중앙 집중형 자동 타이머 + 실시간 Web Speech API 음성 인식(STT) + `MediaRecorder` 녹음 재생 Speaking
+  - **실전 학습:** 모든 지문·문항에 **🟢 오픈 라이선스 출처 배지(`OpenStax CC BY 4.0`, `NASA·NOAA PD`, `Our World in Data CC BY 4.0`, `VOA PD`)** 적용 + AI Gateway 저작권 검증을 거친 **`🟢 오픈 소스 새 문제 생성`**(`POST /api/v1/open-content/generate-item`), TOEFL LC 100% 객관식, RC/LC 세부 유형 필터, 빈 에디터 Writing + AI 키워드 템플릿 생성기, 중앙 집중형 자동 타이머 + 실시간 Web Speech API 음성 인식(STT) + `MediaRecorder` 녹음 재생 Speaking
   - **모의고사 10세트(시험별)** + 저작권 준수 공식 기출 외부 링크 (`OpenStax`, `Our World in Data`, `VOA` 등 라이선스 화이트리스트 검증기 포함)
-  - **취약점 처방:** 실전학습과 100% 분리된 20초 교정 클리닉(11종), 파트별 비법 16선, 실제 발화 단어 기반 맞춤 발음·강세 코칭, **180개 고유 기출 학술 어휘 FSRS**(검색 · 6카테고리 · 연어 · 예문)
-- **AX School 5대 에이전트 아키텍처 실구현 (`server/` · `src/engines/` · `에이전트 콘솔` 탭):**
+  - **취약점 처방:** 실전학습과 100% 분리된 20초 교정 클리닉(11종), 파트별 비법 16선, 실제 발화 단어 기반 맞춤 발음·강세 코칭, **180개 오픈 라이선스 학술 어휘 FSRS**(NGSL·NAWL) + **실시간 Wiktionary(CC-BY-SA) 오픈 영영사전 조회 및 내 FSRS 단어장 즉시 추가**
+- **AX School 5대 에이전트 아키텍처 — 별도 콘솔 탭 없이 학습 화면 내부에서 실작동 (`server/` · `src/engines/`):**
+  - 별도의 보여주기식 개발자 콘솔 탭을 두지 않고, 수험생이 실제로 쓰는 **개인 보드 · 실전 학습 · 취약점 처방** 화면 뒤에서 5대 엔진이 유기적으로 동작합니다.
   - **ChatGPT App Extension / MCP (`server/mcpExtension.ts`)**: `POST https://bandon.onrender.com/mcp` JSON-RPC 2.0 엔드포인트, 5개 MCP Tool의 `content` + `structuredContent` 반환, `public/.well-known/ai-plugin.json` 매니페스트
-  - **AI Gateway (`server/gateway.ts`, `src/engines/aiGateway.ts`)**: 메타데이터 추적, 5분 TTL 캐싱, 분당 30회 Rate Limiting, DLP PII 마스킹(이메일·전화·주민번호), Jev `Noul` 프롬프트 인젝션 차단, 재시도(2회)+자동 폴백, 작업 복잡도 기반 자동 라우팅
-  - **Agent API (`server/agentApi.ts`)**: 4개 전문 에이전트 레지스트리, 세션 생성·조회, 실시간 SSE 이벤트 스트림, **실시간 방향 전환 Steering(`POST /steer`)** 및 **`AbortController` 실행 중단 Cancelling(`POST /cancel`)**, 샌드박스 문서 읽기, **D-Day 학습 캘린더 JSON/`.ics` 다운로드**, 외부 사전 REST API 연동(`dictionaryapi.dev`)
-  - **Jev 5대 프리미티브 (`src/engines/jevSystemOne.ts`, `POST /api/v1/jev/evaluate`)**: `noul`(확률 전용), `choice`, `score`, `semantic_find`(207개 학습 자산 의미 검색), `json_content`(스키마 검증 JSON 추출) + `confidence` 보정
-  - **Flue React SDK (`src/engines/flueSdk.ts`)**: `usePersistentState`, `useInitialData`, `useModel`, AI Gateway 보호 병렬 3-Subagent 오케스트레이션
+  - **AI Gateway (`server/gateway.ts`, `src/engines/aiGateway.ts`)**: 오픈 라이선스 화이트리스트(`CC BY 4.0`/`CC0`/`PD`만 허용) 검증, 메타데이터 추적, 5분 TTL 캐싱, 분당 30회 Rate Limiting, DLP PII 마스킹(이메일·전화·주민번호), Jev `Noul` 프롬프트 인젝션 차단, 재시도(2회)+자동 폴백, 작업 복잡도 기반 자동 라우팅
+  - **Agent API (`server/agentApi.ts`)**: 개인 보드의 **D-Day 학습 캘린더(`.ics` 내보내기)** 및 **1:1 학습 방향 즉시 조정**(`sessions`, `turns`, `steer`, `cancel`), 취약점 처방의 **실시간 오픈 영영사전 조회(`dictionaryapi.dev`)**, 샌드박스 문서 읽기
+  - **Jev 5대 프리미티브 (`src/engines/jevSystemOne.ts`, `POST /api/v1/jev/evaluate`)**: `noul`(확률 전용), `choice`, `score`, `semantic_find`(207개 오픈 학습 자산 의미 검색), `json_content`(스키마 검증 JSON 추출) + `confidence` 보정
+  - **Flue React SDK (`src/engines/flueSdk.ts`)**: `usePersistentState`(학습 기록·템플릿·단어장 영속화), `useInitialData`(D-Day 캘린더 자동 로딩), `useModel`(로컬/HF 모델 상태 관리), AI Gateway 보호 병렬 3-Subagent 오케스트레이션
 
 ### 🚧 아직 안 되는 것 / 향후 과제 (Phase 2–3 Roadmap)
 - **멀티 디바이스 클라우드 DB 및 회원 인증:** 현재 학습 기록·개인 템플릿·FSRS 상태는 브라우저 `localStorage`와 서버 인메모리 세션에 저장됩니다. (향후 PostgreSQL/Supabase + Auth 연동 예정)
@@ -85,15 +86,18 @@
 | **AI Gateway** | Metadata, TTL Caching, Rate Limiting, Retries & Fallbacks, DLP/Guardrails, Auto-Routing | [`server/gateway.ts`](server/gateway.ts), [`src/engines/aiGateway.ts`](src/engines/aiGateway.ts), `GET /api/v1/gateway/telemetry` |
 | **Agent API** | Agents, Sessions, SSE Events, Steering, Cancelling, Environments/Files, Calendar, External API | [`server/agentApi.ts`](server/agentApi.ts), `/api/v1/agents`, `/api/v1/sessions/:id/{turns,events,steer,cancel}`, `/api/v1/environments/files`, `/api/v1/tools/{calendar.ics,web-search}` |
 | **Jev** | `noul`, `choice`, `score`, `semantic_find`, `json_content`, `confidence` | [`src/engines/jevSystemOne.ts`](src/engines/jevSystemOne.ts), `POST /api/v1/jev/evaluate` |
-| **Flue** | `useInitialData`, `usePersistentState`, `useModel`, Securing Agents, Skills/MCP, Subagents | [`src/engines/flueSdk.ts`](src/engines/flueSdk.ts), [`src/App.tsx`](src/App.tsx), [`src/components/AgentSystemLabView.tsx`](src/components/AgentSystemLabView.tsx) |
+| **Flue** | `useInitialData`, `usePersistentState`, `useModel`, Securing Agents, Skills/MCP, Subagents | [`src/engines/flueSdk.ts`](src/engines/flueSdk.ts), [`src/App.tsx`](src/App.tsx), [`src/components/DashboardView.tsx`](src/components/DashboardView.tsx) |
 
 ---
 
 ## 5. 배포 구조 (Render + Hugging Face Inference) 및 로컬 실행
 
-### 클라우드 배포 구조 (Render Free Docker)
-- 저장소 루트의 [`Dockerfile`](Dockerfile)로 빌드되어 **Render Web Service (`https://bandon.onrender.com/`)** 에서 프론트엔드 정적 번들(`dist/`), 16개 사람 음성 MP3, Express API, `/mcp` 엔드포인트를 통합 서빙합니다.
-- Render Environment Variables에 **`HF_TOKEN`** (Hugging Face Fine-grained Inference 권한 토큰)만 설정하면, 로컬 Ollama가 없는 클라우드 환경에서도 **Hugging Face Inference Router (`Qwen/Qwen3.5-9B` · `openai/gpt-oss-20b` · `Qwen/Qwen3-14B`)** 로 자동 전환되어 실시간 AI 채점이 동작합니다.
+### 클라우드 배포 구조 (Render Free Docker + 무료 AI API)
+- 저장소 루트의 [`Dockerfile`](Dockerfile)로 빌드되어 **Render 무료 Web Service (`https://bandon.onrender.com/`)** 에서 프론트엔드 정적 번들(`dist/`), 16개 사람 음성 MP3, Express API, `/mcp` 엔드포인트를 통합 서빙합니다.
+- Render `Environment Variables`에 아래 무료 AI 키 중 하나만 등록하면(절대 Git 저장소에 키를 커밋하지 않음), 로컬 Ollama가 없는 클라우드 환경에서도 실시간 AI 채점·템플릿 생성·오픈 콘텐츠 문제 생성이 자동 동작합니다:
+  1. **`GROQ_API_KEY`** *(추천 · 카드 등록 불필요)* — `llama-3.3-70b-versatile` / `openai/gpt-oss-20b` 초고속 무료 추론
+  2. **`GEMINI_API_KEY`** *(카드 등록 불필요)* — Google AI Studio `gemini-2.5-flash` 무료 추론
+  3. **`HF_TOKEN`** *(선택)* — Hugging Face Inference Router (`Qwen/Qwen3.5-9B` · `openai/gpt-oss-20b`)
 
 ### 로컬 실행 및 검증 방법
 

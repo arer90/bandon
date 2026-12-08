@@ -2,7 +2,6 @@ import React, { Suspense, lazy, useEffect, useState } from 'react';
 import {
   BookOpen,
   ClipboardCheck,
-  Cpu,
   FileText,
   LayoutDashboard,
   Moon,
@@ -51,13 +50,8 @@ const WeaknessPrescriptionView = lazy(() =>
     default: m.WeaknessPrescriptionView,
   }))
 );
-const AgentSystemLabView = lazy(() =>
-  import('./components/AgentSystemLabView').then((m) => ({
-    default: m.AgentSystemLabView,
-  }))
-);
 
-type TabId = 'board' | 'practice' | 'mock' | 'prescription' | 'agent_lab';
+type TabId = 'board' | 'practice' | 'mock' | 'prescription';
 
 const ATTEMPTS_KEY = 'bandon_attempts_v3';
 const EXAM_CHOSEN_KEY = 'bandon_exam_chosen_v3';
@@ -222,7 +216,6 @@ export default function App() {
     { id: 'practice', labelKo: '실전 학습', labelEn: 'Section Practice', Icon: FileText },
     { id: 'mock', labelKo: '모의고사 (10세트)', labelEn: 'Mock Exams (10)', Icon: ClipboardCheck },
     { id: 'prescription', labelKo: '취약점 처방', labelEn: 'Prescriptions', Icon: BookOpen },
-    { id: 'agent_lab', labelKo: '에이전트 콘솔', labelEn: 'Agent Console', Icon: Cpu },
   ];
 
   return (
@@ -485,7 +478,7 @@ export default function App() {
               playbackSpeed={policy.playbackSpeed}
               onCompleteMock={(recs) => appendAttempts(recs)}
             />
-          ) : activeTab === 'prescription' ? (
+          ) : (
             <WeaknessPrescriptionView
               lang={lang}
               exam={policy.exam}
@@ -498,13 +491,6 @@ export default function App() {
                 setPracticeTargetSection(sec);
                 setActiveTab('practice');
               }}
-            />
-          ) : (
-            <AgentSystemLabView
-              lang={lang}
-              exam={policy.exam}
-              selectedModel={selectedModel}
-              localOnline={Boolean(localLlmStatus?.online)}
             />
           )}
         </Suspense>

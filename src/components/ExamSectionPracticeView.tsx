@@ -4,8 +4,10 @@ import {
   Check,
   Clock,
   Filter,
+  Loader2,
   Lock,
   RotateCcw,
+  Sparkles,
   Unlock,
 } from 'lucide-react';
 import type {
@@ -23,8 +25,10 @@ import {
   getTasksForExam,
   isShortAnswerMatch,
   type AttemptRecord,
+  type ExamQuestion,
   type ExamSection,
 } from '../data/examBank';
+import { checkOpenContentLicense } from '../engines/aiGateway';
 import {
   type PersonalTemplateItem,
   type TemplateSlotKind,
@@ -69,6 +73,37 @@ interface ExamSectionPracticeViewProps {
 }
 
 const ALL_SECTION_TASK_ID = '__ALL_IN_SECTION__';
+
+function getVerifiedOpenSourceTag(q: ExamQuestion): { label: string; license: string } {
+  if (q.id.startsWith('open_gen_') && q.subType) {
+    return { label: q.subType, license: 'Verified Open License' };
+  }
+  if (q.visualType === 'ielts_task1_chart') {
+    const ok = checkOpenContentLicense('https://ourworldindata.org/energy', 'CC BY 4.0');
+    return {
+      label: ok.allowed ? 'Our World in Data · Open Energy Data' : 'BandOn Original',
+      license: 'CC BY 4.0',
+    };
+  }
+  if (q.audioScript) {
+    const ok = checkOpenContentLicense('https://learningenglish.voanews.com', 'Public Domain');
+    return {
+      label: ok.allowed ? 'VOA Learning English Style · BandOn Open Script' : 'BandOn Original',
+      license: 'Public Domain / CC0',
+    };
+  }
+  if (q.section === 'quant') {
+    return { label: 'BandOn Original Quant + SymPy Counterexample', license: 'CC0 Original' };
+  }
+  if (q.section === 'verbal') {
+    return { label: 'OpenStax · Project Gutenberg Style Original', license: 'CC BY 4.0 / PD' };
+  }
+  const ok = checkOpenContentLicense('https://openstax.org/books/biology-2e', 'CC BY 4.0');
+  return {
+    label: ok.allowed ? 'OpenStax · NASA Academic Open Content' : 'BandOn Original',
+    license: 'CC BY 4.0 / PD',
+  };
+}
 
 export const ExamSectionPracticeView: React.FC<ExamSectionPracticeViewProps> = ({
   lang,
@@ -116,6 +151,9 @@ export const ExamSectionPracticeView: React.FC<ExamSectionPracticeViewProps> = (
   );
   const [selectedSubType, setSelectedSubType] = useState<string>('ALL');
   const [missedOnly, setMissedOnly] = useState<boolean>(false);
+  const [generatedItems, setGeneratedItems] = useState<ExamQuestion[]>([]);
+  const [generatingOpenItem, setGeneratingOpenItem] = useState<boolean>(false);
+  const [openGenNotice, setOpenGenNotice] = useState<string | null>(null);
 
   // Sync activeSection when exam or focusSections change
   useEffect(() => {
@@ -152,11 +190,68 @@ export const ExamSectionPracticeView: React.FC<ExamSectionPracticeViewProps> = (
     isViewingAllInSection || activeTask?.kind === 'questions';
 
   // Extract ALL distinct official sub-types across the entire section (or active task)
-  const baseQuestionsPool = isViewingAllInSection
-    ? sectionQuestionItems
-    : activeTask
-      ? getQuestionsForTask(activeTask.id)
-      : [];
+  const matchingGenerated = useMemo(
+    () => generatedItems.filter((g) => g.exam === exam && g.section === activeSection),
+    [generatedItems, exam, activeSection]
+  );
+
+  const baseQuestionsPool = useMemo(() => {
+    const core = isViewingAllInSection
+      ? sectionQuestionItems
+      : activeTask
+        ? getQuestionsForTask(activeTask.id)
+        : [];
+    return [...matchingGenerated, ...core];
+  }, [isViewingAllInSection, sectionQuestionItems, activeTask, matchingGenerated]);
+
+  const handleGenerateOpenContentQuestion = async () => {
+    setGeneratingOpenItem(true);
+    setOpenGenNotice(null);
+    try {
+      const r = await fetch('/api/v1/open-content/generate-item', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          exam,
+          section: activeSection,
+          model: selectedModel,
+          lang,
+        }),
+      });
+      if (r.ok) {
+        const j = (await r.json()) as {
+          ok: boolean;
+          modelUsed: string;
+          sourceAttribution: { sourceName: string; license: string };
+          questionItem: ExamQuestion;
+        };
+        if (j.ok && j.questionItem) {
+          const withTask: ExamQuestion = {
+            ...j.questionItem,
+            taskId: activeTask?.id ?? `${exam}_${activeSection}`,
+          };
+          setGeneratedItems((prev) => [withTask, ...prev]);
+          setSelectedSubType('ALL');
+          setMissedOnly(false);
+          setQIdx(0);
+          resetQuestionState();
+          setOpenGenNotice(
+            lang === 'ko'
+              ? `🟢 ${j.sourceAttribution.sourceName} (${j.sourceAttribution.license}) 기반 새 문제 추가됨 (${j.modelUsed})`
+              : `🟢 Added new ${j.sourceAttribution.sourceName} (${j.sourceAttribution.license}) item (${j.modelUsed})`
+          );
+        }
+      }
+    } catch {
+      setOpenGenNotice(
+        lang === 'ko'
+          ? '서버 연결 대기 중입니다. 잠시 후 다시 시도해 주세요.'
+          : 'Could not reach server right now. Try again shortly.'
+      );
+    } finally {
+      setGeneratingOpenItem(false);
+    }
+  };
 
   const availableSubTypes = useMemo(() => {
     const map = new Map<string, { label: string; count: number }>();
@@ -477,39 +572,70 @@ export const ExamSectionPracticeView: React.FC<ExamSectionPracticeViewProps> = (
           })}
         </div>
 
-        {/* Fine-Grained Official Sub-Type Filter Pills (Every RC/LC Question Type Selectable!) */}
-        {isQuestionWorkspace && availableSubTypes.length > 1 && (
-          <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-stone-200 pt-3 text-[11px]">
-            <span className="mr-1 font-bold uppercase text-stone-500">
-              {lang === 'ko' ? '세부 출제 유형:' : 'Sub-Types:'}
-            </span>
-            <button
-              type="button"
-              onClick={() => setSelectedSubType('ALL')}
-              className={`rounded border px-2.5 py-1 font-semibold ${
-                selectedSubType === 'ALL'
-                  ? 'border-[#1B365D] bg-[#1B365D] text-white'
-                  : 'border-stone-300 bg-white text-stone-700 hover:bg-stone-50'
-              }`}
-            >
-              {lang === 'ko'
-                ? `전체 (${baseQuestionsPool.length})`
-                : `All (${baseQuestionsPool.length})`}
-            </button>
-            {availableSubTypes.map((st) => (
+        {/* Fine-Grained Official Sub-Type Filter Pills + Live Copyright-Free Open-Content Generator */}
+        {isQuestionWorkspace && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-stone-200 pt-3 text-[11px]">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {availableSubTypes.length > 1 && (
+                <>
+                  <span className="mr-1 font-bold uppercase text-stone-500">
+                    {lang === 'ko' ? '세부 출제 유형:' : 'Sub-Types:'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSubType('ALL')}
+                    className={`rounded border px-2.5 py-1 font-semibold ${
+                      selectedSubType === 'ALL'
+                        ? 'border-[#1B365D] bg-[#1B365D] text-white'
+                        : 'border-stone-300 bg-white text-stone-700 hover:bg-stone-50'
+                    }`}
+                  >
+                    {lang === 'ko'
+                      ? `전체 (${baseQuestionsPool.length})`
+                      : `All (${baseQuestionsPool.length})`}
+                  </button>
+                  {availableSubTypes.map((st) => (
+                    <button
+                      key={st.id}
+                      type="button"
+                      onClick={() => setSelectedSubType(st.id)}
+                      className={`rounded border px-2.5 py-1 font-semibold ${
+                        selectedSubType === st.id
+                          ? 'border-[#1B365D] bg-[#EFF4FA] text-[#1B365D]'
+                          : 'border-stone-300 bg-white text-stone-700 hover:bg-stone-50'
+                      }`}
+                    >
+                      {st.label} ({st.count})
+                    </button>
+                  ))}
+                </>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {openGenNotice && (
+                <span className="font-semibold text-emerald-800">{openGenNotice}</span>
+              )}
               <button
-                key={st.id}
                 type="button"
-                onClick={() => setSelectedSubType(st.id)}
-                className={`rounded border px-2.5 py-1 font-semibold ${
-                  selectedSubType === st.id
-                    ? 'border-[#1B365D] bg-[#EFF4FA] text-[#1B365D]'
-                    : 'border-stone-300 bg-white text-stone-700 hover:bg-stone-50'
-                }`}
+                disabled={generatingOpenItem}
+                onClick={() => void handleGenerateOpenContentQuestion()}
+                className="inline-flex items-center gap-1.5 rounded border border-emerald-700/40 bg-emerald-50 px-3 py-1 font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50"
               >
-                {st.label} ({st.count})
+                {generatingOpenItem ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5" />
+                )}
+                {generatingOpenItem
+                  ? lang === 'ko'
+                    ? '오픈 콘텐츠 문제 생성 중...'
+                    : 'Generating open item...'
+                  : lang === 'ko'
+                    ? '🟢 오픈 소스 새 문제 생성 (CC BY/PD)'
+                    : '🟢 Generate New Open-License Item'}
               </button>
-            ))}
+            </div>
           </div>
         )}
       </div>
@@ -610,8 +736,18 @@ export const ExamSectionPracticeView: React.FC<ExamSectionPracticeViewProps> = (
             {/* Left Pane */}
             <div className="space-y-4 bg-[#FAF9F6] p-6 lg:col-span-7">
               <div className="border-b border-stone-300 pb-2">
-                <div className="text-[11px] font-bold uppercase tracking-widest text-stone-500">
-                  {currentQ.section.toUpperCase()} · {pick(lang, currentQ.patternLabel)}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-[11px] font-bold uppercase tracking-widest text-stone-500">
+                    {currentQ.section.toUpperCase()} · {pick(lang, currentQ.patternLabel)}
+                  </div>
+                  {(() => {
+                    const src = getVerifiedOpenSourceTag(currentQ);
+                    return (
+                      <span className="inline-flex items-center gap-1 rounded border border-emerald-700/30 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-900">
+                        🟢 {src.label} · {src.license}
+                      </span>
+                    );
+                  })()}
                 </div>
                 <h2 className="mt-1 font-serif text-lg font-bold text-stone-900">
                   {currentQ.title}

@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowRight, BookOpen, CheckCircle2, Mic, Volume2 } from 'lucide-react';
-import type { ExamTrack, HermesMemoryState, Lang } from '../types/bandon';
+import { ArrowRight, BookOpen, CheckCircle2, Globe, Loader2, Mic, Plus, Volume2 } from 'lucide-react';
+import type { ExamTrack, FSRSCard, HermesMemoryState, Lang } from '../types/bandon';
 import {
   EXAM_SECTIONS,
   type AttemptRecord,
@@ -63,6 +63,94 @@ export const WeaknessPrescriptionView: React.FC<WeaknessPrescriptionViewProps> =
   const [reviewedWordIds, setReviewedWordIds] = useState<string[]>([]);
   const [cardIdx, setCardIdx] = useState(0);
   const [revealed, setRevealed] = useState(false);
+
+  // Silent Agent Tool (Open Wiktionary CC-BY-SA Dictionary + Jev semantic_find) inside Vocab FSRS
+  const [dictLoading, setDictLoading] = useState(false);
+  const [dictResult, setDictResult] = useState<{
+    word: string;
+    phonetic?: string;
+    definition: string;
+    example?: string;
+    source: string;
+    liveExternalApi: boolean;
+    added?: boolean;
+  } | null>(null);
+
+  const handleOpenDictLookup = async () => {
+    const q = vocabSearch.trim();
+    if (!q) return;
+    setDictLoading(true);
+    try {
+      const r = await fetch(`/api/v1/tools/web-search?q=${encodeURIComponent(q)}`);
+      if (r.ok) {
+        const j = (await r.json()) as {
+          query: string;
+          source: string;
+          liveExternalApi: boolean;
+          definition: string;
+          phonetic?: string;
+          example?: string;
+        };
+        setDictResult({
+          word: j.query.split(/\s+/)[0] || q,
+          phonetic: j.phonetic,
+          definition: j.definition,
+          example: j.example,
+          source: j.source,
+          liveExternalApi: j.liveExternalApi,
+        });
+        return;
+      }
+    } catch {
+      // fallback below
+    } finally {
+      setDictLoading(false);
+    }
+    setDictResult({
+      word: q.split(/\s+/)[0] || q,
+      definition:
+        lang === 'ko'
+          ? '오프라인 모드입니다. 내장 180개 오픈 학술 어휘에서 바로 학습할 수 있습니다.'
+          : 'Offline mode. Browse the built-in 180 open academic words below.',
+      source: 'BandOn Open Academic Lexicon (NGSL/NAWL)',
+      liveExternalApi: false,
+    });
+  };
+
+  const handleAddOpenWordToFsrs = () => {
+    if (!dictResult) return;
+    const cleanWord = dictResult.word.trim();
+    if (!cleanWord) return;
+    const exists = memory.fsrsDeck.some(
+      (c) => c.word.toLowerCase() === cleanWord.toLowerCase()
+    );
+    if (!exists) {
+      const newCard: FSRSCard = {
+        id: `open_dict_${Date.now()}`,
+        word: cleanWord,
+        ipa: dictResult.phonetic || `/${cleanWord.toLowerCase()}/`,
+        meaning: {
+          ko: dictResult.definition,
+          en: dictResult.definition,
+        },
+        synonyms: ['open-dictionary'],
+        polarity: '0',
+        examTags: [exam],
+        stabilityDays: 1.5,
+        difficulty: 5.0,
+        reps: 0,
+        nextReviewLabel: { ko: '1일 후 복습', en: 'Review in 1d' },
+        source: dictResult.liveExternalApi ? 'Wiktionary (CC-BY-SA)' : 'NGSL/NAWL Open Lexicon',
+      };
+      onUpdateMemory({
+        ...memory,
+        fsrsDeck: [newCard, ...memory.fsrsDeck],
+      });
+      setCardIdx(0);
+      setRevealed(true);
+    }
+    setDictResult((prev) => (prev ? { ...prev, added: true } : null));
+  };
 
   // Pull current rubric evaluation scores to prioritize which Clinic Drills show at the top
   const rubricByPart = useMemo(() => evaluatePartRubrics(exam, attempts), [exam, attempts]);
@@ -433,12 +521,19 @@ export const WeaknessPrescriptionView: React.FC<WeaknessPrescriptionViewProps> =
 
         <section className="rounded-md border border-stone-300 bg-white p-5 shadow-sm lg:col-span-6">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <h3 className="inline-flex items-center gap-1.5 text-sm font-bold text-stone-900">
-              <BookOpen className="h-4 w-4 text-[#1B365D]" />
-              {lang === 'ko'
-                ? `기출 핵심 학술 어휘 FSRS (${examDeck.length}단어 · 전체 ${memory.fsrsDeck.length}단어)`
-                : `Past-Exam Academic Vocab FSRS (${examDeck.length} / ${memory.fsrsDeck.length})`}
-            </h3>
+            <div>
+              <h3 className="inline-flex items-center gap-1.5 text-sm font-bold text-stone-900">
+                <BookOpen className="h-4 w-4 text-[#1B365D]" />
+                {lang === 'ko'
+                  ? `오픈 라이선스 핵심 학술 어휘 FSRS (${examDeck.length}단어 · 전체 ${memory.fsrsDeck.length}단어)`
+                  : `Open-License Academic Vocab FSRS (${examDeck.length} / ${memory.fsrsDeck.length})`}
+              </h3>
+              <div className="mt-0.5 text-[10px] font-semibold text-emerald-700">
+                🟢 {lang === 'ko'
+                  ? '저작권 자유 오픈 어휘 (NGSL · NAWL · Wiktionary CC-BY-SA 실시간 연동)'
+                  : 'Copyright-Free Open Lexicon (NGSL · NAWL · Live Wiktionary CC-BY-SA)'}
+              </div>
+            </div>
             <div className="flex items-center gap-2 font-mono text-[11px] text-stone-500">
               <span>
                 {lang === 'ko' ? `복습 ${reviewedWordIds.length}개` : `Done ${reviewedWordIds.length}`}
@@ -462,8 +557,8 @@ export const WeaknessPrescriptionView: React.FC<WeaknessPrescriptionViewProps> =
             </div>
           </div>
 
-          {/* Search Bar across all 180 Past-Exam Words */}
-          <div className="mb-2.5">
+          {/* Search Bar across all 180 Open Words + Live Wiktionary CC-BY-SA Lookup */}
+          <div className="mb-2.5 flex gap-2">
             <input
               type="text"
               value={vocabSearch}
@@ -471,14 +566,69 @@ export const WeaknessPrescriptionView: React.FC<WeaknessPrescriptionViewProps> =
                 setVocabSearch(e.target.value);
                 setCardIdx(0);
               }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void handleOpenDictLookup();
+              }}
               placeholder={
                 lang === 'ko'
-                  ? '기출 단어 또는 한국어 뜻 빠른 검색 (예: mitigate, 완화, 반박)...'
-                  : 'Search 180 exam words by English or Korean meaning...'
+                  ? '단어 검색 또는 새 영단어 오픈사전 조회 (예: ephemeral, mitigate)...'
+                  : 'Search 180 open words or look up any English word...'
               }
-              className="w-full rounded border border-stone-300 bg-white px-3 py-1.5 text-xs focus:border-[#1B365D] focus:outline-none"
+              className="flex-1 rounded border border-stone-300 bg-white px-3 py-1.5 text-xs focus:border-[#1B365D] focus:outline-none"
             />
+            <button
+              type="button"
+              disabled={dictLoading || !vocabSearch.trim()}
+              onClick={() => void handleOpenDictLookup()}
+              className="inline-flex items-center gap-1 rounded border border-emerald-700/40 bg-emerald-50 px-3 py-1.5 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-40"
+            >
+              {dictLoading ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Globe className="h-3.5 w-3.5" />
+              )}
+              {lang === 'ko' ? '오픈사전 조회' : 'Open Dict'}
+            </button>
           </div>
+
+          {dictResult && (
+            <div className="mb-3 rounded border border-emerald-300 bg-emerald-50/70 p-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="font-serif text-sm font-bold text-stone-900">
+                    {dictResult.word}
+                  </span>{' '}
+                  {dictResult.phonetic && (
+                    <span className="font-mono text-[11px] text-stone-600">
+                      {dictResult.phonetic}
+                    </span>
+                  )}
+                  <span className="ml-2 rounded bg-emerald-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-900">
+                    {dictResult.liveExternalApi ? '🟢 Wiktionary CC-BY-SA' : '🟢 Open Lexicon'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={dictResult.added}
+                  onClick={handleAddOpenWordToFsrs}
+                  className="inline-flex items-center gap-1 rounded bg-[#1B365D] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#142947] disabled:bg-emerald-700"
+                >
+                  <Plus className="h-3 w-3" />
+                  {dictResult.added
+                    ? lang === 'ko'
+                      ? 'FSRS 단어장에 추가됨'
+                      : 'Added to FSRS'
+                    : lang === 'ko'
+                      ? '내 FSRS 단어장에 추가'
+                      : 'Add to My FSRS'}
+                </button>
+              </div>
+              <p className="mt-1.5 leading-relaxed text-stone-800">{dictResult.definition}</p>
+              {dictResult.example && (
+                <p className="mt-1 italic text-stone-600">“{dictResult.example}”</p>
+              )}
+            </div>
+          )}
 
           {/* 6 Category Filter Pills */}
           <div className="mb-3 flex flex-wrap gap-1 text-[11px]">
