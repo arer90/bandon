@@ -30,11 +30,15 @@ function resolveHfModelId(localAlias: string): string {
   if (localAlias.toLowerCase().startsWith('gpt-oss')) {
     return process.env.HF_MODEL_DEEP ?? 'openai/gpt-oss-20b';
   }
-  return process.env.HF_MODEL_FAST ?? 'Qwen/Qwen3-8B';
+  return process.env.HF_MODEL_FAST ?? 'Qwen/Qwen3.5-9B';
 }
 
 function extractFirstJsonObject(raw: string): string {
-  const stripped = raw.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  const stripped = raw
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
   const start = stripped.indexOf('{');
   const end = stripped.lastIndexOf('}');
   if (start >= 0 && end > start) return stripped.slice(start, end + 1);
@@ -43,7 +47,7 @@ function extractFirstJsonObject(raw: string): string {
 
 /**
  * Calls Hugging Face Inference Router (OpenAI-compatible `/chat/completions`) using `HF_TOKEN`.
- * Automatically powers Qwen/Qwen3-8B and openai/gpt-oss-20b when deployed to Hugging Face Spaces!
+ * Automatically powers Qwen/Qwen3.5-9B, openai/gpt-oss-20b, and Qwen/Qwen3-14B when deployed to Render / cloud!
  */
 export async function callHuggingFaceRouterJson(params: {
   modelAlias: string;
@@ -56,13 +60,18 @@ export async function callHuggingFaceRouterJson(params: {
   if (!token) return { ok: false, modelId: params.modelAlias, rawText: '', error: 'HF_TOKEN not set' };
 
   const primaryId = resolveHfModelId(params.modelAlias);
-  const fallbackId = process.env.HF_MODEL_FAST ?? 'Qwen/Qwen3-8B';
-  const candidates = primaryId === fallbackId ? [primaryId] : [primaryId, fallbackId];
+  const fastFallback = process.env.HF_MODEL_FAST ?? 'Qwen/Qwen3.5-9B';
+  const deepFallback = process.env.HF_MODEL_DEEP ?? 'openai/gpt-oss-20b';
+  const candidates = Array.from(
+    new Set([primaryId, fastFallback, deepFallback, 'Qwen/Qwen3-14B'])
+  );
+
+  let lastError = 'HF Inference Router call failed';
 
   for (const modelId of candidates) {
     try {
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 25000);
+      const timer = setTimeout(() => ctrl.abort(), 35000);
       const res = await fetch(`${HF_API_BASE}/chat/completions`, {
         method: 'POST',
         headers: {
@@ -72,8 +81,7 @@ export async function callHuggingFaceRouterJson(params: {
         body: JSON.stringify({
           model: modelId,
           temperature: params.temperature ?? 0.2,
-          max_tokens: params.maxTokens ?? 900,
-          response_format: { type: 'json_object' },
+          max_tokens: Math.max(params.maxTokens ?? 1400, 1400),
           messages: [
             { role: 'system', content: params.systemPrompt },
             { role: 'user', content: params.userPrompt },
@@ -82,20 +90,25 @@ export async function callHuggingFaceRouterJson(params: {
         signal: ctrl.signal,
       });
       clearTimeout(timer);
-      if (!res.ok) continue;
+      if (!res.ok) {
+        const errBody = await res.text().catch(() => '');
+        lastError = `HF HTTP ${res.status} (${modelId}): ${errBody.slice(0, 180)}`;
+        continue;
+      }
 
       const json = (await res.json()) as {
-        choices?: { message?: { content?: string } }[];
+        choices?: { message?: { content?: string; reasoning_content?: string } }[];
       };
-      const rawText = json.choices?.[0]?.message?.content ?? '';
+      const msg = json.choices?.[0]?.message;
+      const rawText = (msg?.content ?? '').trim() || (msg?.reasoning_content ?? '').trim();
       const cleanJson = extractFirstJsonObject(rawText);
       const parsed = JSON.parse(cleanJson);
       return { ok: true, modelId: `hf:${modelId}`, rawText: cleanJson, parsed };
-    } catch {
-      // try next candidate
+    } catch (e) {
+      lastError = `HF error (${modelId}): ${String(e).slice(0, 180)}`;
     }
   }
-  return { ok: false, modelId: primaryId, rawText: '', error: 'HF Inference Router call failed' };
+  return { ok: false, modelId: primaryId, rawText: '', error: lastError };
 }
 
 const RUBRIC_SYSTEM_PREFIX = `You are a strict IELTS/TOEFL/GRE English writing rubric coach.
@@ -320,7 +333,7 @@ export async function callLocalOllamaWritingCoach(params: {
       mode: 'simulated',
       model: params.model,
       latencyMs: Math.round(performance.now() - t0),
-      error: String(err),
+      error: process.env.HF_TOKEN?.trim() ? hf.error : String(err),
     };
   }
 }
@@ -445,7 +458,7 @@ Rules:
       ok: false,
       modelUsed: params.model,
       latencyMs: Math.round(performance.now() - t0),
-      error: String(err),
+      error: process.env.HF_TOKEN?.trim() ? hf.error : String(err),
     };
   }
 }
@@ -563,7 +576,7 @@ export async function callLocalWeaknessAnalyzer(params: {
       ok: false,
       modelUsed: params.model,
       latencyMs: Math.round(performance.now() - t0),
-      error: String(err),
+      error: process.env.HF_TOKEN?.trim() ? hf.error : String(err),
     };
   }
 }
@@ -587,7 +600,7 @@ export async function callStatelessWritingLlm(params: {
         policy: params.policy,
         lang: params.lang ?? 'ko',
       });
-      if (localRes.mode === 'live_ollama') return localRes;
+      if (localRes.mode === 'live_ollama' || localRes.mode === 'live_hf') return localRes;
     }
   }
 
