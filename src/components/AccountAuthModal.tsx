@@ -21,6 +21,7 @@ import {
 } from '../engines/aiRuntimePrefs';
 import {
   isSupabaseConfigured,
+  signInWithApple,
   signInWithEmailPassword,
   signInWithGoogle,
   signOutAccount,
@@ -192,17 +193,60 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
                     {lang === 'ko' ? '지금 클라우드와 동기화' : 'Sync With Cloud Now'}
                   </button>
                 </div>
-              ) : supaReady ? (
+              ) : (
                 <div className="space-y-3">
-                  <button
-                    type="button"
-                    onClick={() => void signInWithGoogle()}
-                    className="w-full rounded border border-stone-300 bg-white py-2 font-bold text-stone-900 hover:bg-stone-50"
-                  >
-                    {lang === 'ko' ? 'Google 계정으로 계속하기' : 'Continue with Google'}
-                  </button>
+                  {!supaReady && (
+                    <div className="rounded border border-amber-300 bg-amber-50 p-3 text-[11px] leading-relaxed text-amber-950">
+                      <strong>
+                        {lang === 'ko'
+                          ? '클라우드 로그인 활성화 안내 (무료 2분 설정):'
+                          : 'Cloud Auth Setup (2-Min Free):'}
+                      </strong>{' '}
+                      {lang === 'ko'
+                        ? '무료 Supabase에서 supabase/schema.sql 실행 후 Vercel 환경 변수에 VITE_SUPABASE_URL · VITE_SUPABASE_ANON_KEY를 넣으면 아래 Google · Apple(맥) · 이메일 로그인이 즉시 작동합니다.'
+                        : 'Run supabase/schema.sql in Supabase and add VITE_SUPABASE_URL & VITE_SUPABASE_ANON_KEY in Vercel to activate these buttons.'}
+                    </div>
+                  )}
+
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!supaReady) {
+                          setAuthMsg(
+                            lang === 'ko'
+                              ? 'Vercel 환경 변수에 VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY를 연결하면 Google 로그인이 바로 열립니다.'
+                              : 'Add VITE_SUPABASE_URL & VITE_SUPABASE_ANON_KEY in Vercel to activate Google Sign-In.'
+                          );
+                          return;
+                        }
+                        void signInWithGoogle();
+                      }}
+                      className="rounded border border-stone-300 bg-white py-2 font-bold text-stone-900 hover:bg-stone-50"
+                    >
+                      {lang === 'ko' ? 'G Google로 계속하기' : 'Continue with Google'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!supaReady) {
+                          setAuthMsg(
+                            lang === 'ko'
+                              ? 'Supabase Authentication → Providers → Apple 활성화 후 Vercel에 키를 연결하면 Apple(맥) 로그인이 바로 열립니다.'
+                              : 'Enable Apple provider in Supabase Auth & connect env vars in Vercel.'
+                          );
+                          return;
+                        }
+                        void signInWithApple();
+                      }}
+                      className="rounded bg-stone-900 py-2 font-bold text-white hover:bg-stone-800"
+                    >
+                      {lang === 'ko' ? ' Apple(맥)로 계속하기' : 'Continue with Apple'}
+                    </button>
+                  </div>
+
                   <div className="text-center text-[11px] text-stone-400">
-                    {lang === 'ko' ? '또는 이메일 로그인 / 가입' : 'or Email Sign-In / Sign-Up'}
+                    {lang === 'ko' ? '또는 이메일로 로그인 / 회원가입' : 'or Sign In / Sign Up with Email'}
                   </div>
                   <form onSubmit={handleEmailAuth} className="space-y-2">
                     <input
@@ -232,8 +276,8 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
                             ? '이미 계정이 있나요? 로그인'
                             : 'Have an account? Sign In'
                           : lang === 'ko'
-                            ? '처음이신가요? 회원가입'
-                            : 'New here? Create account'}
+                            ? '처음이신가요? 이메일 회원가입'
+                            : 'New here? Sign Up with Email'}
                       </button>
                       <button
                         type="submit"
@@ -242,10 +286,10 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
                       >
                         {isSignUp
                           ? lang === 'ko'
-                            ? '가입하기'
+                            ? '이메일 가입하기'
                             : 'Sign Up'
                           : lang === 'ko'
-                            ? '로그인'
+                            ? '이메일 로그인'
                             : 'Sign In'}
                       </button>
                     </div>
@@ -255,19 +299,6 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
                       {authMsg}
                     </div>
                   )}
-                </div>
-              ) : (
-                <div className="rounded border border-stone-200 bg-[#FAF9F6] p-4 leading-relaxed text-stone-700">
-                  <div className="font-bold text-stone-900">
-                    {lang === 'ko'
-                      ? 'Supabase 클라우드 로그인 준비 완료 (환경 변수만 연결하면 즉시 활성화)'
-                      : 'Supabase Cloud Auth Ready (Set env vars to activate)'}
-                  </div>
-                  <p className="mt-1 text-[11px]">
-                    {lang === 'ko'
-                      ? '무료 Supabase 프로젝트에 supabase/schema.sql을 실행하고 VITE_SUPABASE_URL · VITE_SUPABASE_ANON_KEY를 Vercel/Render 환경 변수에 넣으면 Google/이메일 로그인과 멀티 디바이스 동기화가 바로 켜집니다.'
-                      : 'Run supabase/schema.sql in a free Supabase project and set VITE_SUPABASE_URL & VITE_SUPABASE_ANON_KEY to enable multi-device login.'}
-                  </p>
                 </div>
               )}
 

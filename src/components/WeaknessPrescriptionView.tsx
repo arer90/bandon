@@ -23,10 +23,12 @@ import {
   type SpokenAttemptLog,
 } from '../engines/personalCoachTools';
 import { pick, speakEnglish } from '../i18n/translations';
+import { GrammarDrillPanel } from './GrammarDrillPanel';
 
 interface WeaknessPrescriptionViewProps {
   lang: Lang;
   exam: ExamTrack;
+  selectedModel?: 'qwen3:8b' | 'gpt-oss:20b';
   attempts: AttemptRecord[];
   spokenLogs: SpokenAttemptLog[];
   memory: HermesMemoryState;
@@ -45,6 +47,7 @@ interface WeaknessPrescriptionViewProps {
 export const WeaknessPrescriptionView: React.FC<WeaknessPrescriptionViewProps> = ({
   lang,
   exam,
+  selectedModel = 'qwen3:8b',
   attempts,
   spokenLogs,
   memory,
@@ -53,6 +56,7 @@ export const WeaknessPrescriptionView: React.FC<WeaknessPrescriptionViewProps> =
   onPracticeSection,
 }) => {
   const sections = EXAM_SECTIONS[exam];
+  const [activeLabTab, setActiveLabTab] = useState<'all' | 'grammar' | 'clinic' | 'vocab'>('all');
   const [skillFilter, setSkillFilter] = useState<'ALL' | ExamSection>('ALL');
   const [clinicAnswers, setClinicAnswers] = useState<Record<string, string>>({});
   const [tipPart, setTipPart] = useState<'rc' | 'lc' | 'wr' | 'sp'>('rc');
@@ -231,7 +235,38 @@ export const WeaknessPrescriptionView: React.FC<WeaknessPrescriptionViewProps> =
 
   return (
     <div className="space-y-5">
+      {/* Clean Top Sub-Nav: Top-10 Exam Grammar + 20s Clinic + 180 Vocab FSRS */}
+      <div className="flex flex-wrap items-center gap-2 rounded-md border border-stone-300 bg-white px-4 py-2.5 text-xs shadow-sm">
+        {(
+          [
+            ['all', lang === 'ko' ? '전체 보기' : 'Show All'],
+            ['grammar', lang === 'ko' ? '📝 핵심 문법 10종 + AI 생성' : '📝 Top-10 Grammar + AI'],
+            ['clinic', lang === 'ko' ? '⚡ 20초 교정 클리닉' : '⚡ 20s Clinic Drills'],
+            ['vocab', lang === 'ko' ? '📚 180단어 FSRS · 오픈사전 · 발음' : '📚 Vocab FSRS · Open Dict · Pronunciation'],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setActiveLabTab(id)}
+            className={`rounded border px-3 py-1.5 font-bold transition ${
+              activeLabTab === id
+                ? 'border-[#1B365D] bg-[#1B365D] text-white'
+                : 'border-stone-300 bg-[#FAF9F6] text-stone-700 hover:bg-stone-100'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {/* 0. TOP-10 EXAM GRAMMAR PRACTICE LAB + AI GRAMMAR GENERATOR */}
+      {(activeLabTab === 'all' || activeLabTab === 'grammar') && (
+        <GrammarDrillPanel lang={lang} selectedModel={selectedModel} />
+      )}
+
       {/* 1. DEDICATED REMEDIATION CLINIC MICRO-DRILLS (100% DIFFERENT FROM SECTION PRACTICE!) */}
+      {(activeLabTab === 'all' || activeLabTab === 'clinic') && (
       <section className="rounded-md border border-stone-300 bg-white p-6 shadow-sm">
         <div className="mb-4 flex flex-wrap items-end justify-between gap-3 border-b border-stone-200 pb-3">
           <div>
@@ -382,8 +417,11 @@ export const WeaknessPrescriptionView: React.FC<WeaknessPrescriptionViewProps> =
           })}
         </div>
       </section>
+      )}
 
       {/* 2. Self-Study Core Strategy Tips (4 per Part: RC · LC · WR · SP) */}
+      {(activeLabTab === 'all' || activeLabTab === 'vocab') && (
+      <>
       <section className="rounded-md border border-stone-300 bg-white p-6 shadow-sm">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 pb-3">
           <div>
@@ -785,6 +823,8 @@ export const WeaknessPrescriptionView: React.FC<WeaknessPrescriptionViewProps> =
           </div>
         </section>
       </div>
+      </>
+      )}
     </div>
   );
 };

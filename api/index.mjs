@@ -4492,6 +4492,199 @@ Return ONLY valid JSON with keys:
     }
   });
 });
+app.post("/api/v1/open-content/generate-prompt", async (req, res) => {
+  const exam = String(req.body?.exam ?? "toefl2026");
+  const skill = req.body?.skill === "speaking" ? "speaking" : "writing";
+  const model = req.body?.model === "gpt-oss:20b" ? "gpt-oss:20b" : "qwen3:8b";
+  const lang = req.body?.lang === "en" ? "en" : "ko";
+  const overrides = extractRequestAiOverrides(req);
+  if (overrides.cliBlockedOnCloud) {
+    res.status(403).json({ ok: false, error: "Local subscription CLI mode is disabled on cloud deployments." });
+    return;
+  }
+  const gw = guardPublicLlmInput({
+    clientKey: req.ip || "local",
+    route: "/api/v1/open-content/generate-prompt",
+    exam,
+    rawInput: `${exam} ${skill} ${String(req.body?.topicHint ?? "")}`
+  });
+  if (!gw.ok) {
+    res.status(gw.statusCode).json({ ok: false, error: gw.error });
+    return;
+  }
+  const topicHint = maskPII(String(req.body?.topicHint ?? "").trim()).sanitizedText;
+  const sysPrompt = skill === "writing" ? `You design realistic, original ${exam.toUpperCase()} Writing exam prompts (never copy copyrighted ETS/Cambridge prompts). Return ONLY valid JSON:
+{"title":"concise English title","prompt":"realistic exam prompt paragraph (60-95 words)","targetWords":150,"tipKo":"1-sentence Korean strategy tip","tipEn":"1-sentence English strategy tip"}` : `You design realistic, original ${exam.toUpperCase()} Speaking exam prompts (TOEFL 2026 Virtual Interview or IELTS Part 2/3). Return ONLY valid JSON:
+{"title":"concise English title","prompt":"natural examiner question in English (1-3 sentences)","prepSec":15,"speakSec":45,"tipKo":"1-sentence Korean speaking tip","tipEn":"1-sentence English speaking tip"}`;
+  const userPrompt = `Create ONE brand-new realistic ${exam.toUpperCase()} ${skill} prompt${topicHint ? ` focusing on topic: "${topicHint}"` : " on an academic, urban policy, technology, education, or sustainability topic"}. Return strict JSON only.`;
+  let generated = null;
+  let modelUsed = "open-prompt-verified";
+  if (overrides.localCli) {
+    const cli = await callLocalSubscriptionCliJson({
+      provider: overrides.localCli,
+      systemPrompt: sysPrompt,
+      userPrompt
+    });
+    if (cli.ok && cli.parsed && typeof cli.parsed === "object") {
+      generated = cli.parsed;
+      modelUsed = cli.modelId;
+    }
+  }
+  if (!generated && overrides.byok) {
+    const byokRes = await callByokLlmJson({
+      byok: overrides.byok,
+      systemPrompt: sysPrompt,
+      userPrompt,
+      maxTokens: 700,
+      temperature: 0.65
+    });
+    if (byokRes.ok && byokRes.parsed && typeof byokRes.parsed === "object") {
+      generated = byokRes.parsed;
+      modelUsed = byokRes.modelId;
+    }
+  }
+  if (!generated) {
+    const cloud = await callCloudFreeLlmJson({
+      modelAlias: model,
+      systemPrompt: sysPrompt,
+      userPrompt,
+      maxTokens: 700,
+      temperature: 0.65
+    });
+    if (cloud.ok && cloud.parsed && typeof cloud.parsed === "object") {
+      generated = cloud.parsed;
+      modelUsed = cloud.modelId;
+    }
+  }
+  const fallbackPrompt = skill === "writing" ? {
+    title: `${exam.toUpperCase()} AI Original Writing Prompt`,
+    prompt: "Many universities now allow students to use AI coding and writing assistants on coursework while requiring in-person oral defenses to verify mastery. Do you believe this hybrid evaluation model improves real learning outcomes, or does it weaken foundational analytical skills? Support your position with specific reasons and examples.",
+    targetWords: exam === "toefl2026" ? 120 : 250,
+    tipKo: "\uC785\uC7A5 1\uBB38\uC7A5 + \uC591\uBCF4\uC808(Although) \uBC18\uB860 1\uAC1C + \uAD6C\uCCB4\uC801 \uC0AC\uB840 1\uAC1C \uAD6C\uC870\uB85C \uC804\uAC1C\uD558\uC138\uC694.",
+    tipEn: "State a clear thesis, include one concession clause (Although...), and ground one concrete example."
+  } : {
+    title: `${exam.toUpperCase()} AI Original Speaking Interview`,
+    prompt: "Some cities are converting central car lanes into car-free pedestrian plazas to cut emissions, while small shop owners worry about reduced delivery access. Which priority should municipal planners put first, and why?",
+    prepSec: exam === "ielts" ? 30 : 15,
+    speakSec: exam === "ielts" ? 60 : 45,
+    tipKo: '\uCCAB \uBB38\uC7A5\uC5D0 \uC785\uC7A5\uC744 \uBC1D\uD788\uACE0, "Admittedly... however..."\uB85C \uBC18\uB860\uC744 10\uCD08 \uC548\uC5D0 \uCC98\uB9AC\uD55C \uB4A4 \uACBD\uD5D8\uC744 \uC5F0\uACB0\uD558\uC138\uC694.',
+    tipEn: "Open with a direct stance, address the counterpoint in 10s, and link a concrete urban example."
+  };
+  const title = String(generated?.title ?? fallbackPrompt.title).trim() || fallbackPrompt.title;
+  const promptText = String(generated?.prompt ?? fallbackPrompt.prompt).trim() || fallbackPrompt.prompt;
+  res.json({
+    ok: true,
+    modelUsed,
+    lang,
+    item: {
+      id: `ai_prompt_${Date.now()}`,
+      skill,
+      exam,
+      title,
+      prompt: promptText,
+      targetWords: Number(generated?.targetWords ?? fallbackPrompt.targetWords ?? 150),
+      prepSec: Number(generated?.prepSec ?? fallbackPrompt.prepSec ?? 15),
+      speakSec: Number(generated?.speakSec ?? fallbackPrompt.speakSec ?? 45),
+      tipKo: String(generated?.tipKo ?? fallbackPrompt.tipKo),
+      tipEn: String(generated?.tipEn ?? fallbackPrompt.tipEn)
+    }
+  });
+});
+app.post("/api/v1/open-content/generate-grammar", async (req, res) => {
+  const category = String(req.body?.category ?? "agreement");
+  const categoryLabel = String(req.body?.categoryLabel ?? category);
+  const model = req.body?.model === "gpt-oss:20b" ? "gpt-oss:20b" : "qwen3:8b";
+  const overrides = extractRequestAiOverrides(req);
+  if (overrides.cliBlockedOnCloud) {
+    res.status(403).json({ ok: false, error: "Local subscription CLI mode is disabled on cloud deployments." });
+    return;
+  }
+  const gw = guardPublicLlmInput({
+    clientKey: req.ip || "local",
+    route: "/api/v1/open-content/generate-grammar",
+    exam: "grammar",
+    rawInput: `${category} ${categoryLabel}`
+  });
+  if (!gw.ok) {
+    res.status(gw.statusCode).json({ ok: false, error: gw.error });
+    return;
+  }
+  const sysPrompt = `You create ONE original, high-precision TOEFL/IELTS/GRE academic grammar multiple-choice question testing ONLY the requested grammar rule.
+Return ONLY valid JSON:
+{"title":"Grammar Drill","passage":"Academic English sentence with a single blank _______ (at least 45 characters)","question":"Select the grammatically accurate option to complete the sentence.","choices":[{"key":"A","text":"..."},{"key":"B","text":"..."},{"key":"C","text":"..."},{"key":"D","text":"..."}],"correctAnswer":"A","evidenceSpan":"key grammar trigger phrase","explanationKo":"1-2 sentence Korean grammar rule explanation","explanationEn":"1-2 sentence English grammar explanation"}`;
+  const userPrompt = `Create 1 brand-new academic exam grammar question testing: "${categoryLabel}" (${category}). Ensure exactly ONE choice is grammatically valid.`;
+  let validItem = null;
+  let modelUsed = "grammar-verified-fallback";
+  if (overrides.localCli) {
+    const cli = await callLocalSubscriptionCliJson({
+      provider: overrides.localCli,
+      systemPrompt: sysPrompt,
+      userPrompt
+    });
+    if (cli.ok && cli.parsed) {
+      validItem = validateGeneratedMcq(cli.parsed);
+      if (validItem) modelUsed = cli.modelId;
+    }
+  }
+  if (!validItem && overrides.byok) {
+    const byokRes = await callByokLlmJson({
+      byok: overrides.byok,
+      systemPrompt: sysPrompt,
+      userPrompt,
+      maxTokens: 900,
+      temperature: 0.45
+    });
+    if (byokRes.ok && byokRes.parsed) {
+      validItem = validateGeneratedMcq(byokRes.parsed);
+      if (validItem) modelUsed = byokRes.modelId;
+    }
+  }
+  if (!validItem) {
+    const cloud = await callCloudFreeLlmJson({
+      modelAlias: model,
+      systemPrompt: sysPrompt,
+      userPrompt,
+      maxTokens: 900,
+      temperature: 0.45
+    });
+    if (cloud.ok && cloud.parsed) {
+      validItem = validateGeneratedMcq(cloud.parsed);
+      if (validItem) modelUsed = cloud.modelId;
+    }
+  }
+  const fallback = {
+    passage: "Had the municipal grid operators installed distributed storage earlier, the summer heatwave _______ far fewer voltage drops.",
+    question: "Select the grammatically accurate option to complete the sentence.",
+    choices: [
+      { key: "A", text: "will trigger" },
+      { key: "B", text: "would have triggered" },
+      { key: "C", text: "triggered yesterday" },
+      { key: "D", text: "has been triggering" }
+    ],
+    correctAnswer: "B",
+    explanationKo: '"Had + S + p.p." \uAC00\uC815\uBC95 \uACFC\uAC70\uC644\uB8CC \uB3C4\uCE58 \uAD6C\uBB38\uC740 \uC8FC\uC808\uC5D0 would have + p.p.\uAC00 \uD638\uC751\uD569\uB2C8\uB2E4.',
+    explanationEn: 'Inverted past counterfactual ("Had ... installed") pairs with "would have triggered".'
+  };
+  const finalItem = validItem ?? fallback;
+  res.json({
+    ok: true,
+    modelUsed,
+    questionItem: {
+      id: `ai_gr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      category,
+      examStyle: "TOEFL/IELTS",
+      sentence: finalItem.passage,
+      question: finalItem.question,
+      choices: finalItem.choices,
+      correctAnswer: finalItem.correctAnswer,
+      explanation: {
+        ko: finalItem.explanationKo || fallback.explanationKo,
+        en: finalItem.explanationEn || fallback.explanationEn
+      },
+      aiGenerated: Boolean(validItem)
+    }
+  });
+});
 app.post("/api/v1/local-llm/weakness-analysis", async (req, res) => {
   const { exam, model, attempts, lang } = req.body ?? {};
   const overrides = extractRequestAiOverrides(req);

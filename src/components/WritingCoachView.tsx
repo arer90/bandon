@@ -14,6 +14,7 @@ import {
 } from '../engines/agentsApi';
 import { runLiveLocalWritingCoach } from '../engines/localLlm';
 import { getBandOnAiRequestHeaders } from '../engines/aiRuntimePrefs';
+import { extractRecurringHabits } from '../engines/recurringHabitExtractor';
 import { WritingDiffView } from './WritingDiffView';
 import {
   TEMPLATE_SLOTS,
@@ -102,6 +103,16 @@ export const WritingCoachView: React.FC<WritingCoachViewProps> = ({
   const [selectedGrammarId, setSelectedGrammarId] = useState<string>(FAMILIAR_GRAMMAR_FRAMES[3].id);
   const [selectedTipId, setSelectedTipId] = useState<string>('tip_wr_1');
   const [buildingTemplate, setBuildingTemplate] = useState<boolean>(false);
+  const [generatingPrompt, setGeneratingPrompt] = useState<boolean>(false);
+  const [customAiPrompt, setCustomAiPrompt] = useState<{
+    title: string;
+    prompt: string;
+    targetWords: number;
+    tipKo: string;
+    tipEn: string;
+    modelUsed: string;
+  } | null>(null);
+  const templateSectionRef = React.useRef<HTMLElement | null>(null);
   const [aiTemplatePreview, setAiTemplatePreview] = useState<{
     sentence: string;
     tip: string;
@@ -114,6 +125,38 @@ export const WritingCoachView: React.FC<WritingCoachViewProps> = ({
     () => personalTemplates.filter((t) => t.skill === 'writing'),
     [personalTemplates]
   );
+
+  // Auto-detect recurring keywords & grammar structures from the learner's own drafts & saved templates
+  const recurringHabits = useMemo(
+    () => extractRecurringHabits([essay, ...writingTemplates.map((t) => t.text)]),
+    [essay, writingTemplates]
+  );
+
+  const handleGenerateNewWritingPrompt = async () => {
+    setGeneratingPrompt(true);
+    try {
+      const r = await fetch('/api/v1/open-content/generate-prompt', {
+        method: 'POST',
+        headers: getBandOnAiRequestHeaders(),
+        body: JSON.stringify({ exam: policy.exam, skill: 'writing', model: selectedModel, lang }),
+      });
+      if (r.ok) {
+        const j = (await r.json()) as {
+          ok: boolean;
+          modelUsed: string;
+          item?: { title: string; prompt: string; targetWords: number; tipKo: string; tipEn: string };
+        };
+        if (j.ok && j.item) {
+          setCustomAiPrompt({ ...j.item, modelUsed: j.modelUsed });
+          setResult(null);
+        }
+      }
+    } catch {
+      // keep current prompt
+    } finally {
+      setGeneratingPrompt(false);
+    }
+  };
 
   React.useEffect(() => {
     const targetMode = initialModeForExam(policy.exam);
@@ -284,6 +327,62 @@ export const WritingCoachView: React.FC<WritingCoachViewProps> = ({
 
   return (
     <div className="space-y-5">
+      {/* Top Quick Bar: AI New Writing Prompt + Recurring Keyword/Grammar Template Jump */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-stone-300 bg-white px-4 py-2.5 text-xs shadow-sm">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={generatingPrompt}
+            onClick={() => void handleGenerateNewWritingPrompt()}
+            className="inline-flex items-center gap-1.5 rounded bg-[#6D28D9] px-3 py-1.5 font-bold text-white hover:bg-[#5B21B6] disabled:opacity-50"
+          >
+            {generatingPrompt ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="h-3.5 w-3.5" />
+            )}
+            {generatingPrompt
+              ? lang === 'ko'
+                ? 'AI 새 주제 생성 중...'
+                : 'Generating Prompt...'
+              : lang === 'ko'
+                ? '✨ AI 새 Writing 문제 생성'
+                : '✨ Generate AI Writing Prompt'}
+          </button>
+          <button
+            type="button"
+            onClick={() => templateSectionRef.current?.scrollIntoView({ behavior: 'smooth' })}
+            className="inline-flex items-center gap-1.5 rounded border border-[#1B365D]/35 bg-[#EFF4FA] px-3 py-1.5 font-bold text-[#1B365D] hover:bg-[#dfe9f7]"
+          >
+            <Lightbulb className="h-3.5 w-3.5" />
+            {lang === 'ko'
+              ? `내 반복 키워드·문법 템플릿 (${writingTemplates.length}개 저장됨)`
+              : `Recurring Keyword/Grammar Templates (${writingTemplates.length})`}
+          </button>
+        </div>
+
+        {recurringHabits.topKeywords.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1 text-[11px] text-stone-600">
+            <span className="font-bold text-stone-800">
+              {lang === 'ko' ? '내 자주 쓰는 어휘:' : 'Your recurring words:'}
+            </span>
+            {recurringHabits.topKeywords.slice(0, 4).map((k) => (
+              <button
+                key={k.word}
+                type="button"
+                onClick={() => {
+                  setCustomKeyword(k.word);
+                  templateSectionRef.current?.scrollIntoView({ behavior: 'smooth' });
+                }}
+                className="rounded border border-purple-200 bg-purple-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-purple-900 hover:bg-purple-100"
+              >
+                {k.word} ({k.count})
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
       {/* 1. Official CBT Split-Screen Writing Exam Frame (Starts 100% BLANK!) */}
       <div className="overflow-hidden rounded-md border border-stone-300 bg-white shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 bg-[#1B365D] px-5 py-2.5 text-white">
@@ -317,7 +416,33 @@ export const WritingCoachView: React.FC<WritingCoachViewProps> = ({
         <div className="grid divide-y divide-stone-200 lg:grid-cols-12 lg:divide-x lg:divide-y-0">
           {/* Left Pane: Official Exam Prompt & Visual Figure */}
           <div className="space-y-4 bg-[#FAF9F6] p-6 lg:col-span-6">
-            {promptMode === 'ielts_task1' && (
+            {customAiPrompt ? (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-300 pb-2.5">
+                  <div className="text-[11px] font-bold uppercase tracking-widest text-[#6D28D9]">
+                    ✨ AI GENERATED PROMPT · {policy.exam.toUpperCase()} ({customAiPrompt.modelUsed})
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setCustomAiPrompt(null)}
+                    className="text-[11px] font-semibold text-stone-500 underline hover:text-stone-900"
+                  >
+                    {lang === 'ko' ? '기본 문제로 돌아가기' : 'Back to Default Prompt'}
+                  </button>
+                </div>
+                <h3 className="font-serif text-base font-bold text-stone-900">
+                  {customAiPrompt.title}
+                </h3>
+                <p className="exam-serif text-[14.5px] leading-relaxed text-stone-900">
+                  {customAiPrompt.prompt}
+                </p>
+                <div className="rounded border border-purple-200 bg-purple-50/70 px-3 py-2 text-xs text-stone-800">
+                  <strong>{lang === 'ko' ? '공략 팁:' : 'Tip:'}</strong>{' '}
+                  {lang === 'ko' ? customAiPrompt.tipKo : customAiPrompt.tipEn} (Target:{' '}
+                  {customAiPrompt.targetWords}+ words)
+                </div>
+              </div>
+            ) : promptMode === 'ielts_task1' && (
               <>
                 <div className="border-b border-stone-300 pb-2.5">
                   <div className="text-[11px] font-bold uppercase tracking-widest text-stone-500">
@@ -620,7 +745,10 @@ export const WritingCoachView: React.FC<WritingCoachViewProps> = ({
       )}
 
       {/* 3. arer90's Core Differentiator: Writing 비법 4선 + 내 키워드·문법 기반 AI 개인 템플릿 공동 제작 */}
-      <section className="rounded-md border border-stone-300 bg-white p-5 shadow-sm">
+      <section
+        ref={templateSectionRef}
+        className="rounded-md border border-stone-300 bg-white p-5 shadow-sm"
+      >
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 pb-3">
           <div>
             <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#6D28D9]">

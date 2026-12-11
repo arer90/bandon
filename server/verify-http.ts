@@ -176,7 +176,32 @@ async function runHttpIntegrationTests() {
       else process.env.RENDER = prevRender;
     }
 
-    console.log('\nAll 8 BandOn HTTP Integration Tests PASSED.');
+    // 9. AI Writing/Speaking Prompt Generator & Top-10 Grammar Generator
+    const promptRes = await fetch(`${base}/api/v1/open-content/generate-prompt`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ exam: 'toefl2026', skill: 'writing', lang: 'ko' }),
+    });
+    assert.equal(promptRes.status, 200);
+    const promptJson = (await promptRes.json()) as { ok: boolean; item?: { prompt: string } };
+    assert.equal(promptJson.ok, true);
+    assert.ok((promptJson.item?.prompt?.length ?? 0) > 30);
+
+    const gramRes = await fetch(`${base}/api/v1/open-content/generate-grammar`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ category: 'inversion', categoryLabel: 'Negative Inversion' }),
+    });
+    assert.equal(gramRes.status, 200);
+    const gramJson = (await gramRes.json()) as {
+      ok: boolean;
+      questionItem?: { correctAnswer: string; choices: { key: string }[] };
+    };
+    assert.equal(gramJson.ok, true);
+    assert.ok(gramJson.questionItem?.choices.some((c) => c.key === gramJson.questionItem?.correctAnswer));
+    console.log('  [PASS] AI Writing/Speaking prompt & Top-10 Grammar generators return valid items');
+
+    console.log('\nAll 9 BandOn HTTP Integration Tests PASSED.');
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }

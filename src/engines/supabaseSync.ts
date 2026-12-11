@@ -56,6 +56,16 @@ export async function signInWithGoogle(): Promise<{ ok: boolean; error?: string 
   return error ? { ok: false, error: error.message } : { ok: true };
 }
 
+export async function signInWithApple(): Promise<{ ok: boolean; error?: string }> {
+  const client = getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase not configured' };
+  const { error } = await client.auth.signInWithOAuth({
+    provider: 'apple',
+    options: { redirectTo: window.location.origin },
+  });
+  return error ? { ok: false, error: error.message } : { ok: true };
+}
+
 export async function signInWithEmailPassword(
   email: string,
   password: string

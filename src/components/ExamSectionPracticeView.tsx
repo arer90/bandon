@@ -765,6 +765,14 @@ export const ExamSectionPracticeView: React.FC<ExamSectionPracticeViewProps> = (
             </div>
           </div>
 
+          {/* Official CBT Section Progress Strip */}
+          <div className="h-1 w-full bg-stone-200">
+            <div
+              className="h-full bg-[#1B365D] transition-all duration-300"
+              style={{ width: `${Math.round(((qIdx + 1) / Math.max(1, taskQuestions.length)) * 100)}%` }}
+            />
+          </div>
+
           <div className="grid divide-y divide-stone-200 lg:grid-cols-12 lg:divide-x lg:divide-y-0">
             {/* Left Pane */}
             <div className="space-y-4 bg-[#FAF9F6] p-6 lg:col-span-7">

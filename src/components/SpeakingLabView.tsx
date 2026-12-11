@@ -34,6 +34,7 @@ import {
   type LiveSttHandle,
 } from '../engines/liveSpeechStt';
 import { getBandOnAiRequestHeaders } from '../engines/aiRuntimePrefs';
+import { extractRecurringHabits } from '../engines/recurringHabitExtractor';
 import {
   extractPronunciationDrillsFromText,
   TEMPLATE_SLOTS,
@@ -165,7 +166,11 @@ export const SpeakingLabView: React.FC<SpeakingLabViewProps> = ({
   onDeleteTemplate,
   onSaveSpokenLog,
 }) => {
-  const promptList = PROMPTS_BY_EXAM[policy.exam] ?? PROMPTS_BY_EXAM.toefl2026;
+  const basePrompts = PROMPTS_BY_EXAM[policy.exam] ?? PROMPTS_BY_EXAM.toefl2026;
+  const [aiSpeakingPrompts, setAiSpeakingPrompts] = useState<typeof basePrompts>([]);
+  const [generatingSpPrompt, setGeneratingSpPrompt] = useState(false);
+  const spTemplateRef = useRef<HTMLElement | null>(null);
+  const promptList = [...aiSpeakingPrompts, ...basePrompts];
   const [promptIdx, setPromptIdx] = useState(0);
   const currentPrompt = promptList[promptIdx % promptList.length];
 
@@ -584,6 +589,48 @@ export const SpeakingLabView: React.FC<SpeakingLabViewProps> = ({
     });
   };
 
+  const handleGenerateNewSpeakingPrompt = async () => {
+    setGeneratingSpPrompt(true);
+    try {
+      const r = await fetch('/api/v1/open-content/generate-prompt', {
+        method: 'POST',
+        headers: getBandOnAiRequestHeaders(),
+        body: JSON.stringify({ exam: policy.exam, skill: 'speaking', model: selectedModel, lang }),
+      });
+      if (r.ok) {
+        const j = (await r.json()) as {
+          ok: boolean;
+          modelUsed: string;
+          item?: { title: string; prompt: string; prepSec: number; speakSec: number };
+        };
+        if (j.ok && j.item) {
+          const newPromptItem = {
+            id: `ai_sp_${Date.now()}`,
+            tag: `✨ AI Generated (${j.modelUsed})`,
+            accent,
+            prepSec: j.item.prepSec || 15,
+            speakSec: j.item.speakSec || 45,
+            prompt: j.item.prompt,
+            audioUrl: undefined as string | undefined,
+          };
+          setAiSpeakingPrompts((prev) => [newPromptItem, ...prev]);
+          setPromptIdx(0);
+          setTranscript('');
+          setAiFeedback(null);
+        }
+      }
+    } catch {
+      // keep current prompt
+    } finally {
+      setGeneratingSpPrompt(false);
+    }
+  };
+
+  const recurringSpHabits = useMemo(
+    () => extractRecurringHabits([transcript, ...personalTemplates.map((t) => t.text)]),
+    [transcript, personalTemplates]
+  );
+
   const fmtTimer = (s: number) =>
     `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
   const isTimerDanger = timerPhase === 'speak' && remainSec <= 10;
@@ -599,7 +646,27 @@ export const SpeakingLabView: React.FC<SpeakingLabViewProps> = ({
               Auto Timer · Live Voice STT · {selectedModel}
             </span>
           </div>
-          <div className="flex items-center gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <button
+              type="button"
+              disabled={generatingSpPrompt}
+              onClick={() => void handleGenerateNewSpeakingPrompt()}
+              className="inline-flex items-center gap-1 rounded bg-[#6D28D9] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#5B21B6] disabled:opacity-50"
+            >
+              {generatingSpPrompt ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <Sparkles className="h-3 w-3" />
+              )}
+              {lang === 'ko' ? '✨ AI 새 질문 생성' : '✨ AI New Prompt'}
+            </button>
+            <button
+              type="button"
+              onClick={() => spTemplateRef.current?.scrollIntoView({ behavior: 'smooth' })}
+              className="rounded border border-white/30 bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-white/20"
+            >
+              {lang === 'ko' ? '🧩 반복 템플릿' : '🧩 Templates'}
+            </button>
             <select
               value={accent}
               onChange={(e) => onChangeAccent(e.target.value as VoiceAccent)}
@@ -985,7 +1052,29 @@ export const SpeakingLabView: React.FC<SpeakingLabViewProps> = ({
       )}
 
       {/* 3. Speaking 비법 4선 + 내 키워드·문법 기반 AI Speaking 템플릿 빌더 */}
-      <section className="rounded-md border border-stone-300 bg-white p-5 shadow-sm">
+      <section
+        ref={spTemplateRef}
+        className="rounded-md border border-stone-300 bg-white p-5 shadow-sm"
+      >
+        {recurringSpHabits.topKeywords.length > 0 && (
+          <div className="mb-3 flex flex-wrap items-center gap-1.5 rounded border border-purple-200 bg-purple-50/70 px-3 py-2 text-[11px]">
+            <span className="font-bold text-purple-950">
+              {lang === 'ko'
+                ? '내 발화·템플릿에서 반복 감지된 익숙한 키워드 (클릭해 적용):'
+                : 'Auto-detected recurring spoken keywords (click to apply):'}
+            </span>
+            {recurringSpHabits.topKeywords.map((k) => (
+              <button
+                key={k.word}
+                type="button"
+                onClick={() => setCustomSpKeyword(k.word)}
+                className="rounded border border-purple-300 bg-white px-2 py-0.5 font-mono text-[10px] font-bold text-purple-900 hover:bg-purple-100"
+              >
+                {k.word} ({k.count})
+              </button>
+            ))}
+          </div>
+        )}
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 pb-2.5">
           <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#6D28D9]">
             <Lightbulb className="h-3.5 w-3.5" />

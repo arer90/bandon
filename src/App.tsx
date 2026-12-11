@@ -688,6 +688,7 @@ export default function App() {
             <WeaknessPrescriptionView
               lang={lang}
               exam={policy.exam}
+              selectedModel={selectedModel}
               attempts={attempts}
               spokenLogs={spokenLogs.filter((s) => s.exam === policy.exam)}
               memory={memory}
