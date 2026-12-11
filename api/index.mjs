@@ -1987,13 +1987,15 @@ async function callCloudFreeLlmJson(params) {
   const errors = [];
   const groqKey = process.env.GROQ_API_KEY?.trim();
   if (groqKey) {
-    const isDeep = params.modelAlias.toLowerCase().startsWith("gpt-oss");
     const customGroq = process.env.GROQ_MODEL?.trim();
     const groqCandidates = Array.from(
       new Set(
         [
           customGroq,
-          ...isDeep ? ["openai/gpt-oss-20b", "llama-3.3-70b-versatile", "qwen/qwen3-32b"] : ["llama-3.3-70b-versatile", "openai/gpt-oss-20b", "qwen/qwen3-32b"]
+          "openai/gpt-oss-20b",
+          "openai/gpt-oss-120b",
+          "llama-3.1-8b-instant",
+          "llama-3.3-70b-versatile"
         ].filter(Boolean)
       )
     );
@@ -2010,7 +2012,8 @@ async function callCloudFreeLlmJson(params) {
           body: JSON.stringify({
             model: modelId,
             temperature: params.temperature ?? 0.2,
-            max_tokens: Math.max(params.maxTokens ?? 1400, 1200),
+            max_tokens: Math.max(params.maxTokens ?? 1800, 1800),
+            response_format: { type: "json_object" },
             messages: [
               { role: "system", content: params.systemPrompt },
               { role: "user", content: params.userPrompt }

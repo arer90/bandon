@@ -1,8 +1,8 @@
 # BandOn Demo — 1:1 Personalized AI Study Agent (TOEFL 2026 · IELTS · GRE)
 
 > **AX School — Build Your Agent 과제 제출 저장소 (Public Full-Stack Demo)**  
-> **Live Web App (Render):** https://bandon.onrender.com/  
-> **Live MCP Endpoint (JSON-RPC 2.0):** `https://bandon.onrender.com/mcp` (`GET /mcp/tools`)  
+> **Live Web App (Vercel · 무슬립 0초 로딩):** https://bandon-ten.vercel.app/  
+> **Live MCP Endpoint (JSON-RPC 2.0):** `https://bandon-ten.vercel.app/mcp` (`GET /mcp/tools`)  
 > **Original Planning Gists:** [한국어 기획서 (Gist)](https://gist.github.com/arer90/cc73b36f727b339eaafb23c94d458753) · [English Plan (Gist)](https://gist.github.com/arer90/7b7f7d956802262027c6d50b63f3b549)
 
 ---
@@ -30,7 +30,7 @@
 
 ## 2. 진행 상황: 지금 되는 것과 아직 안 되는 것
 
-### ✅ 지금 작동하는 것 (Working Now on `https://bandon.onrender.com/`)
+### ✅ 지금 작동하는 것 (Working Now on `https://bandon-ten.vercel.app/`)
 - **풀스택 배포 (Vercel 무슬립 서버리스 + Render Docker 양쪽 지원):**
   - **`vercel.json` + `api/index.ts`**: Vercel에 연결하면 프론트엔드·16개 사람 음원·Express API·`/mcp`가 **15분 슬립 없이(0초 로딩)** 즉시 동작합니다. (Render Docker `https://bandon.onrender.com/`도 그대로 지원)
   - 로컬 실행 시 **Ollama(`qwen3:8b`, `gpt-oss:20b`)** 또는 **내 PC 로그인 구독 CLI(`claude` · `codex` · `agy`, 로컬 전용)** 선택 가능, 클라우드 배포 시 **`GROQ_API_KEY` → `GEMINI_API_KEY` → `HF_TOKEN`** 및 선택형 메모리 전용 **BYOK** 지원
