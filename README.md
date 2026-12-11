@@ -31,14 +31,18 @@
 ## 2. 진행 상황: 지금 되는 것과 아직 안 되는 것
 
 ### ✅ 지금 작동하는 것 (Working Now on `https://bandon.onrender.com/`)
-- **풀스택 24시간 라이브 배포 (Render Docker + Hugging Face Inference Router):**
-  - 프론트엔드 SPA + Express API + `/mcp` 서버 + 16개 신경망 사람 음성 MP3가 단일 Docker 컨테이너에서 실시간 동작 (`https://bandon.onrender.com/`)
-  - 로컬 실행 시 **Ollama(`qwen3:8b`, `gpt-oss:20b`)** 우선 사용, 클라우드 배포(Render) 시 **`HF_TOKEN` 기반 Hugging Face Inference Router(`Qwen/Qwen3.5-9B`, `openai/gpt-oss-20b`, `Qwen/Qwen3-14B`)**로 자동 연결되어 Writing·Speaking·템플릿·취약점 분석 실시간 AI 채점 수행
+- **풀스택 배포 (Vercel 무슬립 서버리스 + Render Docker 양쪽 지원):**
+  - **`vercel.json` + `api/index.ts`**: Vercel에 연결하면 프론트엔드·16개 사람 음원·Express API·`/mcp`가 **15분 슬립 없이(0초 로딩)** 즉시 동작합니다. (Render Docker `https://bandon.onrender.com/`도 그대로 지원)
+  - 로컬 실행 시 **Ollama(`qwen3:8b`, `gpt-oss:20b`)** 또는 **내 PC 로그인 구독 CLI(`claude` · `codex` · `agy`, 로컬 전용)** 선택 가능, 클라우드 배포 시 **`GROQ_API_KEY` → `GEMINI_API_KEY` → `HF_TOKEN`** 및 선택형 메모리 전용 **BYOK** 지원
+- **계정 로그인 · 멀티 디바이스 동기화 & 산타급 학습 UX (`src/`):**
+  - **Supabase Auth + PostgreSQL 클라우드 동기화 (`supabase/schema.sql`, `AccountAuthModal.tsx`)**: Google/이메일 로그인 + RLS 보안 자동 동기화 + 오프라인 JSON 백업/복원 지원
+  - **2PL-IRT 적응형 실력 추정 & 3분 집중 스프린트 (`irtAdaptive.ts`, `MicroSprintModal.tsx`)**: Fisher Information 기반 취약 5문항 고속 훈련 + 실시간 점수 추이 스파크라인 + TOEFL 2026 듀얼 점수(`Band 1–6 / 0–120`)
+  - **인라인 단어별 Writing Diff (`WritingDiffView.tsx`)** + **풀이 중 `집중 모드`** + **본문 근거(`evidenceSpan`) 형광펜 하이라이트** + **모바일 하단 네비게이션 바** + **Blind-Solve 검증 사전 캐시 오픈 문제 은행 (`verifiedOpenBank.json`, `npm run bank:verify`)**
 - **프론트엔드 CBT 학습 경험 전체 (`src/`):**
   - 첫 화면 시험(TOEFL 2026 · IELTS · GRE) 및 집중 영역 잠금, 5단계 기간별 로드맵(`5d` · `7d` · `2w` · `1m` · `3m`), 다크/라이트 모드 · 한/영 전환 · 큰 글씨 접근성 · `BandOn Demo` 로고 홈 복귀 · `[초기화]` 버튼
   - **5종 랜덤 2단계 15분 진단** (`Form A~E` × 16개 신경망 사람 음성 MP3)
-  - **실전 학습:** 모든 지문·문항에 **🟢 오픈 라이선스 출처 배지(`OpenStax CC BY 4.0`, `NASA·NOAA PD`, `Our World in Data CC BY 4.0`, `VOA PD`)** 적용 + AI Gateway 저작권 검증을 거친 **`🟢 오픈 소스 새 문제 생성`**(`POST /api/v1/open-content/generate-item`), TOEFL LC 100% 객관식, RC/LC 세부 유형 필터, 빈 에디터 Writing + AI 키워드 템플릿 생성기, 중앙 집중형 자동 타이머 + 실시간 Web Speech API 음성 인식(STT) + `MediaRecorder` 녹음 재생 Speaking
-  - **모의고사 10세트(시험별)** + 저작권 준수 공식 기출 외부 링크 (`OpenStax`, `Our World in Data`, `VOA` 등 라이선스 화이트리스트 검증기 포함)
+  - **실전 학습:** 모든 지문·문항에 **🟢 오픈 라이선스 출처 배지(`NASA·NOAA PD`, `PLOS ONE CC BY 4.0`, `Our World in Data CC BY 4.0`, `VOA PD`, `Project Gutenberg PD`)** 적용 + AI Gateway 저작권 검증을 거친 **`🟢 오픈 소스 새 문제 생성`**(`POST /api/v1/open-content/generate-item`), TOEFL LC 100% 객관식, RC/LC 세부 유형 필터, 빈 에디터 Writing + AI 키워드 템플릿 생성기, 중앙 집중형 자동 타이머 + 실시간 Web Speech API 음성 인식(STT) + `MediaRecorder` 녹음 재생 Speaking
+  - **모의고사 10세트(시험별)** + 저작권 준수 공식 기출 외부 링크 (`PLOS ONE`, `NASA`, `Our World in Data`, `VOA`, `Project Gutenberg` 라이선스 화이트리스트 검증기 포함)
   - **취약점 처방:** 실전학습과 100% 분리된 20초 교정 클리닉(11종), 파트별 비법 16선, 실제 발화 단어 기반 맞춤 발음·강세 코칭, **180개 오픈 라이선스 학술 어휘 FSRS**(NGSL·NAWL) + **실시간 Wiktionary(CC-BY-SA) 오픈 영영사전 조회 및 내 FSRS 단어장 즉시 추가**
 - **AX School 5대 에이전트 아키텍처 — 별도 콘솔 탭 없이 학습 화면 내부에서 실작동 (`server/` · `src/engines/`):**
   - 별도의 보여주기식 개발자 콘솔 탭을 두지 않고, 수험생이 실제로 쓰는 **개인 보드 · 실전 학습 · 취약점 처방** 화면 뒤에서 5대 엔진이 유기적으로 동작합니다.
@@ -49,11 +53,9 @@
   - **Flue React SDK (`src/engines/flueSdk.ts`)**: `usePersistentState`(학습 기록·템플릿·단어장 영속화), `useInitialData`(D-Day 캘린더 자동 로딩), `useModel`(로컬/HF 모델 상태 관리), AI Gateway 보호 병렬 3-Subagent 오케스트레이션
 
 ### 🚧 아직 안 되는 것 / 향후 과제 (Phase 2–3 Roadmap)
-- **멀티 디바이스 클라우드 DB 및 회원 인증:** 현재 학습 기록·개인 템플릿·FSRS 상태는 브라우저 `localStorage`와 서버 인메모리 세션에 저장됩니다. (향후 PostgreSQL/Supabase + Auth 연동 예정)
-- **실시간 Python `SymPy` 서버 샌드박스 실행:** 현재 GRE Quant QC 반례(`0`, 음수, 분수 등) 검증 증명 데이터와 시각화 SVG가 구현되어 있으며, 사용자 임의 수식을 실시간 실행하는 격리 Python `SymPy` 컨테이너는 Phase 2 예정입니다.
-- **음소 단위 Forced Alignment 발음 정밀 채점 (`Wav2Vec2` / `Faster-Whisper`):** 현재는 브라우저 Web Speech API 실시간 STT + 발화 단어 기반 강세·IPA·VAD 침묵 분석을 제공하며, 음소 강제 정렬 및 Mozilla Common Voice WER 벤치마크는 Phase 2 예정입니다.
-- **카메라 손글씨 OCR(1초 확인 UI) · 모바일 전용 앱 · 스마트워치 타이머 · 실제 Google Calendar OAuth 쓰기:** 기획서 Phase 3 범위로, 현재는 반응형 웹 + 표준 `.ics` 캘린더 내보내기(Apple/Google Calendar 즉시 임포트)까지 구현되어 있습니다.
-- **무료 티어 슬립(Cold Start) 및 요금제 결제:** Render 무료 인스턴스는 15분 미사용 시 슬립 후 첫 접속에 약 30~50초가 소요될 수 있으며, 데모 버전에서는 결제/패스 모달을 제거했습니다.
+- **실시간 Python `SymPy` 서버 샌드박스 실행:** 현재 GRE Quant QC 반례(`0`, 음수, 분수 등) 검증 시각화 SVG와 Blind-Solve 검증 문항이 구현되어 있으며, 사용자 임의 수식을 실시간 실행하는 격리 Python `SymPy` 컨테이너는 Phase 2 예정입니다.
+- **음소 단위 Forced Alignment 발음 정밀 채점 (`Wav2Vec2` / `Faster-Whisper` / Azure Pronunciation):** 현재는 브라우저 Web Speech API 실시간 STT + 발화 단어 기반 강세·IPA·VAD 침묵 분석을 제공하며, 음소 강제 정렬 API는 Phase 2 예정입니다.
+- **카메라 손글씨 OCR(1초 확인 UI) · 네이티브 모바일 앱 · 실제 Google Calendar OAuth 쓰기:** 기획서 Phase 3 범위로, 현재는 모바일 하단 탭 반응형 웹 + 표준 `.ics` 캘린더 내보내기까지 구현되어 있습니다.
 
 ---
 
@@ -69,11 +71,11 @@
 | **15분 진단 테스트 + 파트별 공식 4대 평가 항목표** | ✅ 반영 | 5종 랜덤 문제지(Form A~E) 2단계 진단 + 4대 기준 매트릭스 ([`DiagnosticView.tsx`](src/components/DiagnosticView.tsx), [`rubricEvaluation.ts`](src/data/rubricEvaluation.ts)) |
 | **사용자 제어 패널 & AI 자율성 3모드 (Auto/Co-Pilot/Manual)** | ✅ 반영 | 취약 비율·숙달 조건·힌트 완화·첨삭 깊이·자율성 모드 실시간 제어 ([`DashboardView.tsx`](src/components/DashboardView.tsx)) |
 | **기초 빌드업 6모듈 (템플릿·FSRS 어휘·발음·예시·문장·문법)** | ✅ 반영 | AI 키워드 템플릿, 180단어 FSRS, 발화 맞춤 발음, 6주제 18연어, 12문법 뼈대 ([`WritingCoachView.tsx`](src/components/WritingCoachView.tsx), [`WeaknessPrescriptionView.tsx`](src/components/WeaknessPrescriptionView.tsx), [`vocabBank.ts`](src/data/vocabBank.ts)) |
-| **취약점 집중 개선 루프 (실전학습과 분리된 교정 클리닉)** | ✅ 반영 | 20초 교정 클리닉 11종 + 연속 정답/페이스 추적 + FSRS 재점검 ([`WeaknessPrescriptionView.tsx`](src/components/WeaknessPrescriptionView.tsx), [`WeaknessDrillView.tsx`](src/components/WeaknessDrillView.tsx)) |
+| **취약점 집중 개선 루프 (실전학습과 분리된 교정 클리닉)** | ✅ 반영 | 20초 교정 클리닉 11종 + 연속 정답/페이스 추적 + FSRS 재점검 ([`WeaknessPrescriptionView.tsx`](src/components/WeaknessPrescriptionView.tsx)) |
 | **합법 오픈 콘텐츠 화이트리스트 & 저작권 보호** | ✅ 반영 | `Public Domain`/`CC0`/`CC BY 4.0`만 허용, `NC`/`ND`·언론사/기출 스크래핑 차단 ([`aiGateway.ts`](src/engines/aiGateway.ts), `POST /api/gateway/license-check`) |
 | **접근성 (큰 글씨 · 다크/라이트 대비 · 한/영 · 신경망 TTS)** | ✅ 반영 | 헤더 접근성 토글 + 사전 렌더링 신경망 사람 음성 16개 MP3 ([`App.tsx`](src/App.tsx), [`AudioPlayerBar.tsx`](src/components/AudioPlayerBar.tsx)) |
 | **보안·프라이버시 (DLP PII 마스킹 · 프롬프트 인젝션 방어 · ZDR)** | ✅ 반영 | AI Gateway DLP/Noul 가드레일 + 보안 HTTP 헤더 + 키 미노출 검증 ([`server/gateway.ts`](server/gateway.ts), [`server/index.ts`](server/index.ts)) |
-| **GRE `SymPy` 수리 검산** | 🟡 데모 | QC 반례(0/음수/분수) 증명 카드·시각화 반영; 격리 Python 컨테이너 실시간 실행은 Phase 2 ([`WeaknessDrillView.tsx`](src/components/WeaknessDrillView.tsx), [`ExamVisuals.tsx`](src/components/ExamVisuals.tsx)) |
+| **GRE `SymPy` 수리 검산** | 🟡 데모 | QC 반례(0/음수/분수) 증명 시각화 SVG 반영; 격리 Python 컨테이너 실시간 실행은 Phase 2 ([`ExamSectionPracticeView.tsx`](src/components/ExamSectionPracticeView.tsx), [`ExamVisuals.tsx`](src/components/ExamVisuals.tsx)) |
 | **음소 Forced Alignment · 손글씨 OCR · 클라우드 DB · 모바일 앱** | 🚧 예정 | 기획서 Phase 2–3 확장 범위 (현재 웹 STT/VAD + `localStorage` + 반응형 웹 지원) |
 
 ---
@@ -90,14 +92,16 @@
 
 ---
 
-## 5. 배포 구조 (Render + Hugging Face Inference) 및 로컬 실행
+## 5. 배포 구조 (Render Free Docker + 무료 AI API) 및 로컬 실행
 
-### 클라우드 배포 구조 (Render Free Docker + 무료 AI API)
-- 저장소 루트의 [`Dockerfile`](Dockerfile)로 빌드되어 **Render 무료 Web Service (`https://bandon.onrender.com/`)** 에서 프론트엔드 정적 번들(`dist/`), 16개 사람 음성 MP3, Express API, `/mcp` 엔드포인트를 통합 서빙합니다.
-- Render `Environment Variables`에 아래 무료 AI 키 중 하나만 등록하면(절대 Git 저장소에 키를 커밋하지 않음), 로컬 Ollama가 없는 클라우드 환경에서도 실시간 AI 채점·템플릿 생성·오픈 콘텐츠 문제 생성이 자동 동작합니다:
-  1. **`GROQ_API_KEY`** *(추천 · 카드 등록 불필요)* — `llama-3.3-70b-versatile` / `openai/gpt-oss-20b` 초고속 무료 추론
-  2. **`GEMINI_API_KEY`** *(카드 등록 불필요)* — Google AI Studio `gemini-2.5-flash` 무료 추론
-  3. **`HF_TOKEN`** *(선택)* — Hugging Face Inference Router (`Qwen/Qwen3.5-9B` · `openai/gpt-oss-20b`)
+### 클라우드 배포 구조 (Vercel 무슬립 권장 · Render Docker 지원 + Supabase 로그인)
+1. **Vercel 무슬립 배포 (권장 · ₩0 · 0초 로딩):**
+   - [Vercel](https://vercel.com/new)에서 이 GitHub 저장소(`arer90/bandon`)를 Import하면 [`vercel.json`](vercel.json) + [`api/index.ts`](api/index.ts)가 자동으로 인식되어 슬립 없는 Edge CDN + Serverless API/MCP로 배포됩니다.
+   - Vercel Environment Variables에 **`GROQ_API_KEY`** (또는 `GEMINI_API_KEY`)를 추가하면 실시간 AI 채점이 즉시 켜집니다.
+2. **Supabase 계정 로그인 & 멀티 디바이스 동기화 (선택 · ₩0):**
+   - 무료 Supabase 프로젝트 생성 → SQL Editor에서 [`supabase/schema.sql`](supabase/schema.sql) 1회 실행 → `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`를 Vercel/Render 환경 변수에 등록하면 Google/이메일 로그인과 클라우드 자동 동기화가 활성화됩니다.
+3. **내 PC 로컬 구독 CLI 모드 (`claude` · `codex` · `agy`):**
+   - 로컬 실행(`npm run dev:full`) 시 상단 **`[계정 · AI]`** 버튼에서 내 PC에 로그인된 구독 CLI를 선택해 API 과금 없이 채점할 수 있습니다. *(약관 보호를 위해 클라우드 배포 환경에서는 자동 차단됨)*
 
 ### 로컬 실행 및 검증 방법
 
@@ -109,8 +113,10 @@ cp .env.example .env
 npm install
 npm run dev:full
 
-# 3) 타입 검사 · 프로덕션 빌드 · 핵심 엔진 검증 테스트 (12/12)
+# 3) 타입 검사 · 프로덕션 빌드 · 전체 테스트 (엔진 14 + HTTP 8 + 오픈 문제 은행 검증)
 npm run typecheck
 npm run build
 npm run test:engines
+npm run test:http
+npm run bank:verify
 ```

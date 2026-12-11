@@ -1,12 +1,16 @@
-import React, { Suspense, lazy, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import type { User } from '@supabase/supabase-js';
 import {
   BookOpen,
   ClipboardCheck,
   FileText,
   LayoutDashboard,
+  Maximize2,
+  Minimize2,
   Moon,
   RotateCcw,
   Sun,
+  User as UserIcon,
 } from 'lucide-react';
 import type {
   ErrorFlagRecord,
@@ -33,6 +37,13 @@ import { useModel, usePersistentState } from './engines/flueSdk';
 import { pick, UI_COPY } from './i18n/translations';
 import { ExamOnboardingView } from './components/ExamOnboardingView';
 import { DashboardView } from './components/DashboardView';
+import { AccountAuthModal } from './components/AccountAuthModal';
+import { MicroSprintModal } from './components/MicroSprintModal';
+import {
+  getSupabaseClient,
+  pullCloudUserState,
+  pushCloudUserState,
+} from './engines/supabaseSync';
 
 const DiagnosticView = lazy(() =>
   import('./components/DiagnosticView').then((m) => ({ default: m.DiagnosticView }))
@@ -59,6 +70,8 @@ const THEME_KEY = 'bandon_theme_v3';
 const FOCUS_KEY = 'bandon_focus_sections_v3';
 const TEMPLATES_KEY = 'bandon_personal_templates_v3';
 const SPOKEN_KEY = 'bandon_spoken_logs_v3';
+const POLICY_KEY = 'bandon_policy_v3';
+const MEMORY_KEY = 'bandon_memory_v3';
 
 export default function App() {
   const [lang, setLang] = useState<Lang>('ko');
@@ -97,12 +110,142 @@ export default function App() {
   // Flue React SDK `useModel` hook (Strictly Top 2 Apache-2.0 Local Models: qwen3:8b & gpt-oss:20b)
   const { selectedModel, setSelectedModel, status: localLlmStatus } = useModel('qwen3:8b');
   const [accent, setAccent] = useState<VoiceAccent>('uk_female');
+  const [focusMode, setFocusMode] = useState<boolean>(false);
+  const [serverWaking, setServerWaking] = useState<boolean>(false);
+  const [authModalOpen, setAuthModalOpen] = useState<boolean>(false);
+  const [sprintOpen, setSprintOpen] = useState<boolean>(false);
+  const [cloudUser, setCloudUser] = useState<User | null>(null);
+  const [syncStatus, setSyncStatus] = useState<string | null>(null);
+  const syncTimerRef = useRef<number | null>(null);
 
-  const [policy, setPolicy] = useState<PersonalizationPolicy>(DEFAULT_POLICY);
-  const [memory, setMemory] = useState<HermesMemoryState>(INITIAL_HERMES_MEMORY);
+  // Persist Policy & Hermes FSRS Memory across browser reloads via Flue `usePersistentState`
+  const [policy, setPolicy] = usePersistentState<PersonalizationPolicy>(POLICY_KEY, DEFAULT_POLICY);
+  const [memory, setMemory] = usePersistentState<HermesMemoryState>(
+    MEMORY_KEY,
+    INITIAL_HERMES_MEMORY
+  );
   const [gatewayConfig] = useState<GatewayConfig>(DEFAULT_GATEWAY_CONFIG);
   const [, setTraces] = useState<GatewayTraceEvent[]>([]);
   const [, setFlags] = useState<ErrorFlagRecord[]>([]);
+
+  // Graceful Render Free Cold-Start Banner: show reassuring notice if initial status check takes > 2.2s
+  useEffect(() => {
+    if (localLlmStatus !== null) {
+      setServerWaking(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setServerWaking(true), 2200);
+    return () => window.clearTimeout(timer);
+  }, [localLlmStatus]);
+
+  // Supabase Auth Session Listener & Initial Cloud Pull
+  useEffect(() => {
+    const client = getSupabaseClient();
+    if (!client) return;
+    void client.auth.getUser().then(({ data }) => {
+      if (data.user) {
+        setCloudUser(data.user);
+        void pullCloudUserState(data.user.id).then((remote) => {
+          if (!remote) return;
+          if (remote.policy?.exam) setPolicy(remote.policy);
+          if (Array.isArray(remote.focusSections)) setFocusSections(remote.focusSections);
+          if (Array.isArray(remote.attempts) && remote.attempts.length > 0) setAttempts(remote.attempts);
+          if (remote.memory?.fsrsDeck) setMemory(remote.memory);
+          if (Array.isArray(remote.personalTemplates)) setPersonalTemplates(remote.personalTemplates);
+          if (Array.isArray(remote.spokenLogs)) setSpokenLogs(remote.spokenLogs);
+          setSyncStatus(lang === 'ko' ? '클라우드 최신 기록 복원됨' : 'Cloud state restored');
+        });
+      }
+    });
+    const { data: sub } = client.auth.onAuthStateChange((_ev, session) => {
+      setCloudUser(session?.user ?? null);
+    });
+    return () => {
+      sub.subscription.unsubscribe();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Debounced Cloud Auto-Sync when signed in
+  const syncNowToCloud = async (targetUser: User | null = cloudUser) => {
+    if (!targetUser) return;
+    const res = await pushCloudUserState(targetUser.id, {
+      exam: policy.exam,
+      policy,
+      focusSections,
+      attempts,
+      memory,
+      personalTemplates,
+      spokenLogs,
+    });
+    if (res.ok) {
+      setSyncStatus(
+        `${lang === 'ko' ? '동기화 완료' : 'Synced'} · ${new Date().toLocaleTimeString('en-GB', { hour12: false })}`
+      );
+    }
+  };
+
+  useEffect(() => {
+    if (!cloudUser) return;
+    if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
+    syncTimerRef.current = window.setTimeout(() => {
+      void syncNowToCloud(cloudUser);
+    }, 1800);
+    return () => {
+      if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cloudUser, policy, focusSections, attempts, memory, personalTemplates, spokenLogs]);
+
+  const handleExportLocalBackup = () => {
+    const blob = new Blob(
+      [
+        JSON.stringify(
+          {
+            version: 3,
+            exportedAt: new Date().toISOString(),
+            policy,
+            focusSections,
+            attempts,
+            memory,
+            personalTemplates,
+            spokenLogs,
+          },
+          null,
+          2
+        ),
+      ],
+      { type: 'application/json' }
+    );
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `bandon-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportLocalBackup = (jsonText: string) => {
+    try {
+      const parsed = JSON.parse(jsonText) as {
+        policy?: PersonalizationPolicy;
+        focusSections?: ExamSection[];
+        attempts?: AttemptRecord[];
+        memory?: HermesMemoryState;
+        personalTemplates?: PersonalTemplateItem[];
+        spokenLogs?: SpokenAttemptLog[];
+      };
+      if (parsed.policy) setPolicy(parsed.policy);
+      if (Array.isArray(parsed.focusSections)) setFocusSections(parsed.focusSections);
+      if (Array.isArray(parsed.attempts)) setAttempts(parsed.attempts);
+      if (parsed.memory?.fsrsDeck) setMemory(parsed.memory);
+      if (Array.isArray(parsed.personalTemplates)) setPersonalTemplates(parsed.personalTemplates);
+      if (Array.isArray(parsed.spokenLogs)) setSpokenLogs(parsed.spokenLogs);
+      setAuthModalOpen(false);
+    } catch {
+      // ignore invalid JSON
+    }
+  };
 
   useEffect(() => {
     document.documentElement.style.setProperty('--bandon-font-scale', String(fontScale));
@@ -189,9 +332,15 @@ export default function App() {
         : 'Clear all local BandOn study history, templates, and exam selection in this browser?';
     if (!window.confirm(msg)) return;
     try {
-      [ATTEMPTS_KEY, EXAM_CHOSEN_KEY, FOCUS_KEY, TEMPLATES_KEY, SPOKEN_KEY].forEach((k) =>
-        window.localStorage.removeItem(k)
-      );
+      [
+        ATTEMPTS_KEY,
+        EXAM_CHOSEN_KEY,
+        FOCUS_KEY,
+        TEMPLATES_KEY,
+        SPOKEN_KEY,
+        POLICY_KEY,
+        MEMORY_KEY,
+      ].forEach((k) => window.localStorage.removeItem(k));
     } catch {
       // ignore
     }
@@ -244,7 +393,7 @@ export default function App() {
               </span>
             </button>
 
-            {examSelected && !runningDiagnostic && (
+            {examSelected && !runningDiagnostic && !focusMode && (
               <nav className="flex items-center gap-1">
                 {navItems.map(({ id, labelKo, labelEn, Icon }) => {
                   const active = activeTab === id;
@@ -266,11 +415,56 @@ export default function App() {
                 })}
               </nav>
             )}
+            {focusMode && (
+              <span className="rounded bg-[#EFF4FA] px-2.5 py-1 text-[11px] font-bold text-[#1B365D]">
+                {lang === 'ko' ? '집중 시험 모드 (방해 요소 숨김)' : 'Calm Focus Mode'}
+              </span>
+            )}
           </div>
 
-          {/* Right Controls: Exam Badge, Top-2 Local Models, True Light/Dark Toggle, Lang, Font */}
+          {/* Right Controls: Focus Mode Toggle, Exam Badge, Top-2 Models, Theme, Lang, Font */}
           <div className="flex flex-wrap items-center gap-2">
-            {examSelected && (
+            {examSelected && !runningDiagnostic && (activeTab === 'practice' || activeTab === 'mock') && (
+              <button
+                type="button"
+                onClick={() => setFocusMode((v) => !v)}
+                className={`inline-flex items-center gap-1 rounded border px-2.5 py-1 text-[11px] font-semibold transition ${
+                  focusMode
+                    ? 'border-[#1B365D] bg-[#1B365D] text-white'
+                    : 'border-stone-300 bg-white text-stone-700 hover:bg-stone-50'
+                }`}
+                title={lang === 'ko' ? '풀이 집중 모드 전환' : 'Toggle Calm Focus Mode'}
+              >
+                {focusMode ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+                {focusMode
+                  ? lang === 'ko'
+                    ? '집중 해제'
+                    : 'Exit Focus'
+                  : lang === 'ko'
+                    ? '집중 모드'
+                    : 'Focus Mode'}
+              </button>
+            )}
+            {examSelected && !focusMode && (
+              <button
+                type="button"
+                onClick={() => setAuthModalOpen(true)}
+                className={`inline-flex items-center gap-1 rounded border px-2.5 py-1 text-[11px] font-semibold transition ${
+                  cloudUser
+                    ? 'border-emerald-400 bg-emerald-50 text-emerald-900'
+                    : 'border-stone-300 bg-white text-stone-700 hover:bg-stone-50'
+                }`}
+                title={lang === 'ko' ? '계정 로그인 · 클라우드 동기화 · 구독 CLI/BYOK 설정' : 'Account & AI Engine'}
+              >
+                <UserIcon className="h-3.5 w-3.5" />
+                {cloudUser
+                  ? cloudUser.email?.split('@')[0]
+                  : lang === 'ko'
+                    ? '계정 · AI'
+                    : 'Account · AI'}
+              </button>
+            )}
+            {examSelected && !focusMode && (
               <select
                 value={policy.exam}
                 onChange={(e) => {
@@ -390,8 +584,17 @@ export default function App() {
         </div>
       </header>
 
+      {/* Graceful Cold-Start / Free Server Waking Notice */}
+      {serverWaking && (
+        <div className="border-b border-amber-300 bg-amber-50 px-4 py-2 text-center text-xs text-amber-950">
+          {lang === 'ko'
+            ? '무료 AI 서버를 깨우는 중입니다 (최초 접속 시 약 20~40초 소요). 기다리는 동안 오프라인 문제 풀이·어휘 FSRS·규칙 코칭은 즉시 이용하실 수 있습니다.'
+            : 'Waking free cloud AI server (~20–40s on cold start). Practice questions, FSRS vocab, and rule coaching work immediately.'}
+        </div>
+      )}
+
       {/* Main Content */}
-      <main className="mx-auto max-w-7xl px-4 py-5">
+      <main className="mx-auto max-w-7xl px-4 py-5 pb-20 md:pb-6">
         <Suspense
           fallback={
             <div className="rounded border border-stone-200 bg-white p-10 text-center text-xs text-stone-500">
@@ -437,6 +640,7 @@ export default function App() {
               onUpdatePolicy={(patch) => setPolicy((prev) => ({ ...prev, ...patch }))}
               onUpdateFocusSections={setFocusSections}
               onStartDiagnostic={() => setRunningDiagnostic(true)}
+              onStartMicroSprint={() => setSprintOpen(true)}
               onChangeExamScreen={() => setExamSelected(false)}
               onJumpPractice={(sec) => {
                 setPracticeTargetSection(sec);
@@ -451,6 +655,8 @@ export default function App() {
               exam={policy.exam}
               initialSection={practiceTargetSection}
               focusSections={focusSections}
+              focusMode={focusMode}
+              onToggleFocusMode={() => setFocusMode((v) => !v)}
               onUpdateFocusSections={setFocusSections}
               attempts={attempts}
               policy={policy}
@@ -496,7 +702,7 @@ export default function App() {
         </Suspense>
       </main>
 
-      <footer className="mt-8 border-t border-stone-200 bg-white py-3.5">
+      <footer className="mt-8 border-t border-stone-200 bg-white py-3.5 pb-20 md:pb-3.5">
         <div className="mx-auto max-w-7xl space-y-1 px-4 text-center text-[11px] text-stone-500">
           <div className="font-semibold text-stone-700">
             {lang === 'ko'
@@ -506,6 +712,52 @@ export default function App() {
           <div>{pick(lang, UI_COPY.disclaimer)}</div>
         </div>
       </footer>
+
+      {/* Mobile-First Bottom Navigation Bar (1-Thumb Study Navigation) */}
+      {examSelected && !runningDiagnostic && !focusMode && (
+        <nav className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-4 border-t border-stone-300 bg-white/95 backdrop-blur md:hidden">
+          {navItems.map(({ id, labelKo, labelEn, Icon }) => {
+            const active = activeTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setActiveTab(id)}
+                className={`flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-bold ${
+                  active ? 'text-[#1B365D]' : 'text-stone-500'
+                }`}
+              >
+                <Icon className="h-4 w-4" />
+                <span>{lang === 'ko' ? labelKo.replace(' (10세트)', '') : labelEn.replace(' (10)', '')}</span>
+              </button>
+            );
+          })}
+        </nav>
+      )}
+
+      {/* Account Auth / Cloud Sync / Local CLI & BYOK Modal */}
+      <AccountAuthModal
+        lang={lang}
+        open={authModalOpen}
+        onClose={() => setAuthModalOpen(false)}
+        user={cloudUser}
+        syncStatus={syncStatus}
+        localLlmStatus={localLlmStatus}
+        onSyncNow={() => void syncNowToCloud(cloudUser)}
+        onExportBackup={handleExportLocalBackup}
+        onImportBackup={handleImportLocalBackup}
+        onUserChanged={(u) => setCloudUser(u)}
+      />
+
+      {/* Santa-Style 3-Minute IRT Adaptive Micro-Sprint Modal */}
+      <MicroSprintModal
+        lang={lang}
+        exam={policy.exam}
+        open={sprintOpen}
+        attempts={attempts}
+        onRecordAttempt={(rec) => appendAttempts([rec])}
+        onClose={() => setSprintOpen(false)}
+      />
     </div>
   );
 }

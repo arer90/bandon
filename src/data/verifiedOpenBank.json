@@ -1,0 +1,152 @@
+[
+  {
+    "id": "vob_toefl_rc_01",
+    "taskId": "toefl_rc_academic",
+    "exam": "toefl2026",
+    "section": "reading",
+    "subType": "BandOn Verified Open Bank (CC0)",
+    "format": "mcq",
+    "paceSec": 65,
+    "patternTag": "toefl_rc_inference",
+    "patternLabel": { "ko": "학술 지문 추론 (Blind-Solve 검증)", "en": "Academic Inference (Blind-Solve Verified)" },
+    "title": "Bioluminescent Signaling in Mesopelagic Fish",
+    "passage": "Between depths of 200 and 1,000 meters, sunlight fades too rapidly to support photosynthesis, yet nearly three-quarters of resident marine organisms produce bioluminescence. Rather than serving solely to attract prey, ventral photophores on lanternfish emit downward blue-green light calibrated to match the faint residual skylight above. Marine biologists refer to this tactic as counter-illumination: by erasing their own dark silhouettes from predators peering upward, lanternfish trade metabolic energy for near-invisibility during twilight vertical migrations.",
+    "question": "Why do lanternfish adjust the brightness of their ventral photophores during twilight migrations?",
+    "choices": [
+      { "key": "A", "text": "To trigger photosynthesis in deep-sea phytoplankton colonies." },
+      { "key": "B", "text": "To conceal their silhouettes from predators looking up from below." },
+      { "key": "C", "text": "To conserve metabolic energy while resting on the ocean floor." },
+      { "key": "D", "text": "To illuminate prey hiding directly above the sunlit surface." }
+    ],
+    "correctAnswer": "B",
+    "evidenceSpan": "by erasing their own dark silhouettes from predators peering upward",
+    "ruleTitle": { "ko": "인과·기능 근거 구절 대조", "en": "Function & Cause Evidence Match" },
+    "ruleSummary": { "ko": "원문에서 counter-illumination의 목적을 직접 명시한 구절과 일치하는 선택지만 고르세요.", "en": "Match the exact stated purpose of counter-illumination in the passage." },
+    "explanation": {
+      "ko": "지문은 아래쪽 발광기관이 위에서 내려오는 희미한 빛에 맞춰 어두운 실루엣을 지움으로써 아래에서 올려다보는 포식자로부터 숨는(counter-illumination) 전략이라고 명시합니다.",
+      "en": "The passage explicitly states ventral photophores erase dark silhouettes from predators peering upward (counter-illumination)."
+    },
+    "license": "CC0",
+    "blindSolveVerified": true
+  },
+  {
+    "id": "vob_toefl_rc_02",
+    "taskId": "toefl_rc_academic",
+    "exam": "toefl2026",
+    "section": "reading",
+    "subType": "BandOn Verified Open Bank (CC0)",
+    "format": "mcq",
+    "paceSec": 60,
+    "patternTag": "toefl_rc_contrast",
+    "patternLabel": { "ko": "대조·한계 파악 (Blind-Solve 검증)", "en": "Contrast & Limitation (Blind-Solve Verified)" },
+    "title": "Roman Marine Concrete Durability",
+    "passage": "Modern Portland cement structures exposed to seawater frequently corrode within decades as chloride ions penetrate microscopic pores and rust internal steel reinforcement. By contrast, ancient Roman harbor piers cast from volcanic ash, lime, and seawater have endured two millennia of wave abrasion. X-ray diffraction analyses reveal that seawater percolating through Roman mortar actually reacts with volcanic aluminosilicates to crystallize interlocking tobermorite fibers, progressively sealing hairline fractures instead of weakening the concrete.",
+    "question": "According to the passage, how does seawater affect ancient Roman harbor concrete differently from modern steel-reinforced concrete?",
+    "choices": [
+      { "key": "A", "text": "It accelerates rust inside internal iron bars embedded in Roman piers." },
+      { "key": "B", "text": "It reacts with volcanic ash to grow mineral fibers that seal tiny cracks." },
+      { "key": "C", "text": "It dissolves lime rapidly until the harbor walls collapse within decades." },
+      { "key": "D", "text": "It prevents X-ray diffraction from detecting aluminosilicate crystals." }
+    ],
+    "correctAnswer": "B",
+    "evidenceSpan": "reacts with volcanic aluminosilicates to crystallize interlocking tobermorite fibers, progressively sealing hairline fractures",
+    "ruleTitle": { "ko": "By contrast 대조 신호어 포착", "en": "Track 'By contrast' Signals" },
+    "ruleSummary": { "ko": "현대 콘크리트와 로마 콘크리트의 해수 반응 차이를 나타내는 대조 절을 확인하세요.", "en": "Compare the seawater reaction in modern vs. Roman concrete." },
+    "explanation": {
+      "ko": "해수가 화산재(aluminosilicates)와 반응해 tobermorite 섬유 결정을 형성하며 미세 균열을 오히려 메운다고 명시되어 있으므로 B가 정답입니다.",
+      "en": "Seawater reacts with volcanic aluminosilicates to crystallize tobermorite fibers that progressively seal hairline fractures (B)."
+    },
+    "license": "CC0",
+    "blindSolveVerified": true
+  },
+  {
+    "id": "vob_ielts_rc_01",
+    "taskId": "ielts_rc_academic",
+    "exam": "ielts",
+    "section": "reading",
+    "subType": "BandOn Verified Open Bank (CC0)",
+    "format": "mcq",
+    "paceSec": 65,
+    "patternTag": "ielts_tfng",
+    "patternLabel": { "ko": "IELTS TRUE/FALSE/NOT GIVEN (Blind-Solve 검증)", "en": "IELTS TFNG (Blind-Solve Verified)" },
+    "title": "Urban Sponge Parks and Stormwater Retention",
+    "passage": "Rapid urbanization replaces permeable meadow soils with concrete plazas that funnel storm surges straight into overwhelmed drainage pipes. In response, several municipal planners have piloted sunken 'sponge parks' planted with deep-rooted native sedges over gravel retention beds. Field gauges recorded a 62 percent drop in peak runoff during moderate summer cloudbursts; nevertheless, civil engineers emphasize that sponge parks cannot replace underground flood tunnels during once-in-a-century typhoon rainfall.",
+    "question": "Do the following statements agree with the passage? \"Sponge parks have completely eliminated the need for underground flood tunnels during extreme typhoons.\"",
+    "choices": [
+      { "key": "A", "text": "TRUE — the passage confirms tunnels are no longer required." },
+      { "key": "B", "text": "FALSE — the passage states sponge parks cannot replace flood tunnels during extreme typhoons." },
+      { "key": "C", "text": "NOT GIVEN — underground flood tunnels are never discussed." },
+      { "key": "D", "text": "TRUE — deep-rooted sedges absorb 100 percent of typhoon water." }
+    ],
+    "correctAnswer": "B",
+    "evidenceSpan": "sponge parks cannot replace underground flood tunnels during once-in-a-century typhoon rainfall",
+    "ruleTitle": { "ko": "극단어(completely) vs 반박(cannot replace)", "en": "Extreme Word vs. Explicit Contradiction" },
+    "ruleSummary": { "ko": "지문에서 'cannot replace'로 명시적으로 부정하면 NOT GIVEN이 아니라 FALSE입니다.", "en": "Direct contradiction ('cannot replace') means FALSE, not NOT GIVEN." },
+    "explanation": {
+      "ko": "지문 마지막 문장이 100년 빈도 태풍 폭우 시 지하 홍수 터널을 대체할 수 없다(cannot replace)고 정면 반박하므로 FALSE(B)입니다.",
+      "en": "The final sentence directly contradicts the claim ('cannot replace underground flood tunnels'), making it FALSE (B)."
+    },
+    "license": "CC0",
+    "blindSolveVerified": true
+  },
+  {
+    "id": "vob_gre_vr_01",
+    "taskId": "gre_vr_tc",
+    "exam": "gre",
+    "section": "verbal",
+    "subType": "BandOn Verified Open Bank (CC0)",
+    "format": "mcq",
+    "paceSec": 55,
+    "patternTag": "gre_tc_contrast",
+    "patternLabel": { "ko": "GRE Text Completion 논리 극성 (Blind-Solve 검증)", "en": "GRE TC Polarity (Blind-Solve Verified)" },
+    "title": "Historiographical Skepticism",
+    "passage": "Although early biographers portrayed the industrialist as an unyielding autocrat who dismissed every dissenting memo, newly cataloged correspondence reveals a far more _______ temperament, marked by repeated solicitations of blunt criticism from junior engineers.",
+    "question": "Select the word that best fills the blank.",
+    "choices": [
+      { "key": "A", "text": "dogmatic" },
+      { "key": "B", "text": "receptive" },
+      { "key": "C", "text": "capricious" },
+      { "key": "D", "text": "reclusive" }
+    ],
+    "correctAnswer": "B",
+    "evidenceSpan": "Although early biographers portrayed the industrialist as an unyielding autocrat ... repeated solicitations of blunt criticism",
+    "ruleTitle": { "ko": "Although 반전 극성(- → +)", "en": "'Although' Polarity Inversion (- to +)" },
+    "ruleSummary": { "ko": "unyielding autocrat(-)의 반대이자 직설적 비판을 반복 요청한 태도에 맞는 단어(+)를 고르세요.", "en": "Opposite of 'unyielding autocrat' + soliciting blunt criticism -> 'receptive'." },
+    "explanation": {
+      "ko": "Although가 앞의 '완고한 독재자(unyielding autocrat)'를 뒤집고, 뒤에서 하급 엔지니어의 직설적 비판을 요청했다고 설명하므로 '수용적인(receptive)' B가 정확합니다.",
+      "en": "'Although' contrasts 'unyielding autocrat' with soliciting blunt criticism, requiring 'receptive' (B)."
+    },
+    "license": "CC0",
+    "blindSolveVerified": true
+  },
+  {
+    "id": "vob_gre_qr_01",
+    "taskId": "gre_qr_qc",
+    "exam": "gre",
+    "section": "quant",
+    "subType": "BandOn Verified Open Bank (CC0)",
+    "format": "mcq",
+    "paceSec": 65,
+    "patternTag": "gre_qc_counterexample",
+    "patternLabel": { "ko": "GRE QC 반례 검증 (Blind-Solve 검증)", "en": "GRE QC Counterexample (Blind-Solve Verified)" },
+    "title": "Negative & Fractional Inequality Comparison",
+    "passage": "Given only that x is a nonzero real number (no integer or positivity constraint is stated), compare Quantity A = x^3 with Quantity B = x^2.",
+    "question": "Which relationship holds between Quantity A (x^3) and Quantity B (x^2)?",
+    "choices": [
+      { "key": "A", "text": "Quantity A is always greater." },
+      { "key": "B", "text": "Quantity B is always greater." },
+      { "key": "C", "text": "The two quantities are equal." },
+      { "key": "D", "text": "The relationship cannot be determined from the information given." }
+    ],
+    "correctAnswer": "D",
+    "evidenceSpan": "x is a nonzero real number (no integer or positivity constraint is stated)",
+    "ruleTitle": { "ko": "FROZEN 반례 대입법 (2 vs 0.5 vs -1)", "en": "FROZEN Counterexample Plug-In" },
+    "ruleSummary": { "ko": "x=2이면 A(8) > B(4)이지만, x=0.5이면 A(0.125) < B(0.25)이므로 즉시 D입니다.", "en": "x=2 gives A>B (8>4), while x=0.5 gives A<B (0.125<0.25) -> D." },
+    "explanation": {
+      "ko": "정수·양수 조건이 없으므로 x=2(A=8 > B=4)와 x=0.5(A=0.125 < B=0.25)에서 대소가 뒤집힙니다. 정답은 D입니다.",
+      "en": "For x=2, x^3=8 > x^2=4; for x=0.5, x^3=0.125 < x^2=0.25. Thus relationship cannot be determined (D)."
+    },
+    "license": "CC0",
+    "blindSolveVerified": true
+  }
+]

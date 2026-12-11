@@ -12,10 +12,24 @@ import {
   WRITING_COACH_JSON_SCHEMA,
   type LocalLlmStatus,
 } from '../src/engines/localLlm';
+import {
+  callLocalSubscriptionCliJson,
+  detectInstalledLocalClis,
+  isLocalCliBridgeAllowed,
+  type LocalCliProvider,
+} from './localCliBridge';
+
+export type ByokProvider = 'openai' | 'anthropic' | 'gemini' | 'groq';
+export interface ByokCredentials {
+  provider: ByokProvider;
+  apiKey: string;
+}
 
 export interface StatelessLlmCallResult {
   mode:
     | 'live_ollama'
+    | 'live_local_cli'
+    | 'live_byok'
     | 'live_groq'
     | 'live_gemini'
     | 'live_hf'
@@ -40,6 +54,105 @@ export function hasAnyCloudFreeKey(): boolean {
       process.env.GEMINI_API_KEY?.trim() ||
       process.env.HF_TOKEN?.trim()
   );
+}
+
+/**
+ * Ephemeral BYOK (Bring Your Own Key) Pass-Through — NEVER logs, caches, or persists keys.
+ */
+export async function callByokLlmJson(params: {
+  byok: ByokCredentials;
+  systemPrompt: string;
+  userPrompt: string;
+  maxTokens?: number;
+  temperature?: number;
+}): Promise<{ ok: boolean; modelId: string; rawText: string; parsed?: unknown; error?: string }> {
+  const { provider, apiKey } = params.byok;
+  const key = apiKey.trim();
+  if (!key) return { ok: false, modelId: `byok:${provider}`, rawText: '', error: 'Empty BYOK key' };
+
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 30_000);
+  try {
+    if (provider === 'openai' || provider === 'groq') {
+      const endpoint =
+        provider === 'groq'
+          ? 'https://api.groq.com/openai/v1/chat/completions'
+          : 'https://api.openai.com/v1/chat/completions';
+      const model = provider === 'groq' ? 'llama-3.3-70b-versatile' : 'gpt-4o-mini';
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+        body: JSON.stringify({
+          model,
+          temperature: params.temperature ?? 0.2,
+          max_tokens: params.maxTokens ?? 1400,
+          messages: [
+            { role: 'system', content: params.systemPrompt },
+            { role: 'user', content: params.userPrompt },
+          ],
+        }),
+        signal: ctrl.signal,
+      });
+      clearTimeout(timer);
+      if (!res.ok) return { ok: false, modelId: `byok:${model}`, rawText: '', error: `BYOK ${provider} HTTP ${res.status}` };
+      const json = (await res.json()) as { choices?: { message?: { content?: string } }[] };
+      const clean = extractFirstJsonObject(json.choices?.[0]?.message?.content ?? '');
+      return { ok: true, modelId: `byok:${model}`, rawText: clean, parsed: JSON.parse(clean) };
+    }
+
+    if (provider === 'anthropic') {
+      const model = 'claude-3-5-haiku-latest';
+      const res = await fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': key,
+          'anthropic-version': '2023-06-01',
+        },
+        body: JSON.stringify({
+          model,
+          max_tokens: params.maxTokens ?? 1400,
+          temperature: params.temperature ?? 0.2,
+          system: params.systemPrompt,
+          messages: [{ role: 'user', content: params.userPrompt }],
+        }),
+        signal: ctrl.signal,
+      });
+      clearTimeout(timer);
+      if (!res.ok) return { ok: false, modelId: `byok:${model}`, rawText: '', error: `BYOK anthropic HTTP ${res.status}` };
+      const json = (await res.json()) as { content?: { text?: string }[] };
+      const clean = extractFirstJsonObject(json.content?.[0]?.text ?? '');
+      return { ok: true, modelId: `byok:${model}`, rawText: clean, parsed: JSON.parse(clean) };
+    }
+
+    // gemini
+    const model = 'gemini-2.5-flash';
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: params.systemPrompt }] },
+          contents: [{ role: 'user', parts: [{ text: params.userPrompt }] }],
+          generationConfig: {
+            temperature: params.temperature ?? 0.2,
+            maxOutputTokens: params.maxTokens ?? 1400,
+            responseMimeType: 'application/json',
+          },
+        }),
+        signal: ctrl.signal,
+      }
+    );
+    clearTimeout(timer);
+    if (!res.ok) return { ok: false, modelId: `byok:${model}`, rawText: '', error: `BYOK gemini HTTP ${res.status}` };
+    const json = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
+    const clean = extractFirstJsonObject(json.candidates?.[0]?.content?.parts?.[0]?.text ?? '');
+    return { ok: true, modelId: `byok:${model}`, rawText: clean, parsed: JSON.parse(clean) };
+  } catch (err) {
+    clearTimeout(timer);
+    return { ok: false, modelId: `byok:${provider}`, rawText: '', error: `BYOK error: ${String(err).slice(0, 120)}` };
+  }
 }
 
 /**
@@ -323,14 +436,21 @@ const ONE_SHOT_KO_EXAMPLE = `Example valid JSON output format ONLY (NEVER copy t
 }`;
 
 export async function getOllamaServerStatus(): Promise<LocalLlmStatus> {
+  const localSubscriptionClis = await detectInstalledLocalClis();
+  const isCloudDeployment = !isLocalCliBridgeAllowed();
   const fallback: LocalLlmStatus = {
-    online: false,
-    endpoint: OLLAMA_HOST,
+    online: localSubscriptionClis.length > 0,
+    endpoint:
+      localSubscriptionClis.length > 0
+        ? `Local Subscription CLI (${localSubscriptionClis.join(', ')})`
+        : OLLAMA_HOST,
     installedModels: [],
     commercialReadyModels: [],
     recommendedFast: 'qwen3:8b',
     recommendedCoach: 'qwen3:8b',
     recommendedDeep: 'gpt-oss:20b',
+    localSubscriptionClis,
+    isCloudDeployment,
   };
 
   try {
@@ -354,6 +474,8 @@ export async function getOllamaServerStatus(): Promise<LocalLlmStatus> {
       recommendedFast: 'qwen3:8b',
       recommendedCoach: 'qwen3:8b',
       recommendedDeep: 'gpt-oss:20b',
+      localSubscriptionClis,
+      isCloudDeployment,
     };
   } catch {
     if (process.env.GROQ_API_KEY?.trim()) {
@@ -365,6 +487,8 @@ export async function getOllamaServerStatus(): Promise<LocalLlmStatus> {
         recommendedFast: 'qwen3:8b',
         recommendedCoach: 'qwen3:8b',
         recommendedDeep: 'gpt-oss:20b',
+        localSubscriptionClis,
+        isCloudDeployment,
       };
     }
     if (process.env.GEMINI_API_KEY?.trim()) {
@@ -376,6 +500,8 @@ export async function getOllamaServerStatus(): Promise<LocalLlmStatus> {
         recommendedFast: 'qwen3:8b',
         recommendedCoach: 'qwen3:8b',
         recommendedDeep: 'gpt-oss:20b',
+        localSubscriptionClis,
+        isCloudDeployment,
       };
     }
     if (process.env.HF_TOKEN?.trim()) {
@@ -387,6 +513,8 @@ export async function getOllamaServerStatus(): Promise<LocalLlmStatus> {
         recommendedFast: 'qwen3:8b',
         recommendedCoach: 'qwen3:8b',
         recommendedDeep: 'gpt-oss:20b',
+        localSubscriptionClis,
+        isCloudDeployment,
       };
     }
     return fallback;
@@ -399,6 +527,8 @@ export async function callLocalOllamaWritingCoach(params: {
   policy: PersonalizationPolicy;
   lang: 'ko' | 'en';
   measureStreamTtft?: boolean;
+  localCli?: LocalCliProvider | null;
+  byok?: ByokCredentials | null;
 }): Promise<StatelessLlmCallResult> {
   const t0 = performance.now();
   const maxFixes = params.policy.feedbackDepth === 'top2' ? 2 : 4;
@@ -418,6 +548,48 @@ export async function callLocalOllamaWritingCoach(params: {
   ]
     .filter(Boolean)
     .join('\n\n');
+
+  // 0a) Personal Local Subscription CLI (strictly local-only!)
+  if (params.localCli) {
+    const cli = await callLocalSubscriptionCliJson({
+      provider: params.localCli,
+      systemPrompt: RUBRIC_SYSTEM_PREFIX,
+      userPrompt,
+    });
+    if (cli.ok && cli.parsed) {
+      return {
+        mode: 'live_local_cli',
+        model: cli.modelId,
+        content: cli.rawText,
+        parsed: sanitizeWritingCoachOutput(
+          cli.parsed as Parameters<typeof sanitizeWritingCoachOutput>[0]
+        ),
+        latencyMs: Math.round(performance.now() - t0),
+      };
+    }
+  }
+
+  // 0b) Ephemeral BYOK Pass-Through (never logged or persisted)
+  if (params.byok) {
+    const byokRes = await callByokLlmJson({
+      byok: params.byok,
+      systemPrompt: RUBRIC_SYSTEM_PREFIX,
+      userPrompt,
+      maxTokens: 1300,
+      temperature: 0.15,
+    });
+    if (byokRes.ok && byokRes.parsed) {
+      return {
+        mode: 'live_byok',
+        model: byokRes.modelId,
+        content: byokRes.rawText,
+        parsed: sanitizeWritingCoachOutput(
+          byokRes.parsed as Parameters<typeof sanitizeWritingCoachOutput>[0]
+        ),
+        latencyMs: Math.round(performance.now() - t0),
+      };
+    }
+  }
 
   // Model-aware optimal Ollama parameters:
   // - gpt-oss:20b uses `think: 'low'` + `num_predict: 2048` so reasoning never truncates JSON!
@@ -455,12 +627,7 @@ export async function callLocalOllamaWritingCoach(params: {
     });
 
     if (!res.ok) {
-      return {
-        mode: 'simulated',
-        model: params.model,
-        latencyMs: Math.round(performance.now() - t0),
-        error: `Ollama HTTP ${res.status}`,
-      };
+      throw new Error(`Ollama HTTP ${res.status}`);
     }
 
     let raw = '';
@@ -542,6 +709,8 @@ export async function callLocalSpeakingCoach(params: {
   transcript: string;
   model: string;
   lang: 'ko' | 'en';
+  localCli?: LocalCliProvider | null;
+  byok?: ByokCredentials | null;
 }): Promise<{
   ok: boolean;
   modelUsed: string;
@@ -556,6 +725,53 @@ export async function callLocalSpeakingCoach(params: {
   error?: string;
 }> {
   const t0 = performance.now();
+  const speakingSysPrompt = `You are an official ${params.exam.toUpperCase()} Speaking examiner. Return ONLY valid JSON with keys: estimatedBand (number), strengthNote (${params.lang === 'ko' ? 'Korean' : 'English'}), improvementNote (${params.lang === 'ko' ? 'Korean' : 'English'}), upgradedAnswer (ENGLISH ONLY), followUpQuestion (ENGLISH ONLY).`;
+  const speakingUserPrompt = `Examiner Prompt: ${params.prompt}\nCandidate Spoken Answer: ${params.transcript}`;
+
+  if (params.localCli) {
+    const cli = await callLocalSubscriptionCliJson({
+      provider: params.localCli,
+      systemPrompt: speakingSysPrompt,
+      userPrompt: speakingUserPrompt,
+    });
+    if (cli.ok && cli.parsed) {
+      return {
+        ok: true,
+        modelUsed: cli.modelId,
+        latencyMs: Math.round(performance.now() - t0),
+        feedback: cli.parsed as {
+          estimatedBand: number;
+          strengthNote: string;
+          improvementNote: string;
+          upgradedAnswer: string;
+          followUpQuestion: string;
+        },
+      };
+    }
+  }
+  if (params.byok) {
+    const byokRes = await callByokLlmJson({
+      byok: params.byok,
+      systemPrompt: speakingSysPrompt,
+      userPrompt: speakingUserPrompt,
+      maxTokens: 900,
+      temperature: 0.25,
+    });
+    if (byokRes.ok && byokRes.parsed) {
+      return {
+        ok: true,
+        modelUsed: byokRes.modelId,
+        latencyMs: Math.round(performance.now() - t0),
+        feedback: byokRes.parsed as {
+          estimatedBand: number;
+          strengthNote: string;
+          improvementNote: string;
+          upgradedAnswer: string;
+          followUpQuestion: string;
+        },
+      };
+    }
+  }
   const schema = {
     type: 'object',
     properties: {
@@ -615,12 +831,7 @@ Rules:
       body: JSON.stringify(body),
     });
     if (!res.ok) {
-      return {
-        ok: false,
-        modelUsed: params.model,
-        latencyMs: Math.round(performance.now() - t0),
-        error: `Ollama HTTP ${res.status}`,
-      };
+      throw new Error(`Ollama HTTP ${res.status}`);
     }
     const json = (await res.json()) as { message?: { content?: string } };
     const parsed = JSON.parse(json.message?.content ?? '{}');
@@ -672,6 +883,8 @@ export async function callLocalWeaknessAnalyzer(params: {
     paceLimitSec: number;
   }[];
   lang: 'ko' | 'en';
+  localCli?: LocalCliProvider | null;
+  byok?: ByokCredentials | null;
 }): Promise<{
   ok: boolean;
   modelUsed: string;
@@ -684,6 +897,49 @@ export async function callLocalWeaknessAnalyzer(params: {
   error?: string;
 }> {
   const t0 = performance.now();
+  const weakSysPrompt = `You are an exam diagnostic analyst for ${params.exam.toUpperCase()}. Output ONLY valid JSON in ${params.lang === 'ko' ? 'Korean' : 'English'} with keys: summary (string), topWeakPatterns ([{pattern, rootCause, actionRule}]), nextStudyOrder (string).`;
+  const weakUserPrompt = `Accumulated learner attempts:\n${JSON.stringify(params.attempts, null, 2)}`;
+
+  if (params.localCli) {
+    const cli = await callLocalSubscriptionCliJson({
+      provider: params.localCli,
+      systemPrompt: weakSysPrompt,
+      userPrompt: weakUserPrompt,
+    });
+    if (cli.ok && cli.parsed) {
+      return {
+        ok: true,
+        modelUsed: cli.modelId,
+        latencyMs: Math.round(performance.now() - t0),
+        diagnosis: cli.parsed as {
+          summary: string;
+          topWeakPatterns: { pattern: string; rootCause: string; actionRule: string }[];
+          nextStudyOrder: string;
+        },
+      };
+    }
+  }
+  if (params.byok) {
+    const byokRes = await callByokLlmJson({
+      byok: params.byok,
+      systemPrompt: weakSysPrompt,
+      userPrompt: weakUserPrompt,
+      maxTokens: 1000,
+      temperature: 0.2,
+    });
+    if (byokRes.ok && byokRes.parsed) {
+      return {
+        ok: true,
+        modelUsed: byokRes.modelId,
+        latencyMs: Math.round(performance.now() - t0),
+        diagnosis: byokRes.parsed as {
+          summary: string;
+          topWeakPatterns: { pattern: string; rootCause: string; actionRule: string }[];
+          nextStudyOrder: string;
+        },
+      };
+    }
+  }
   const schema = {
     type: 'object',
     properties: {
@@ -735,12 +991,7 @@ export async function callLocalWeaknessAnalyzer(params: {
       body: JSON.stringify(body),
     });
     if (!res.ok) {
-      return {
-        ok: false,
-        modelUsed: params.model,
-        latencyMs: Math.round(performance.now() - t0),
-        error: `Ollama HTTP ${res.status}`,
-      };
+      throw new Error(`Ollama HTTP ${res.status}`);
     }
     const json = (await res.json()) as { message?: { content?: string } };
     const parsed = JSON.parse(json.message?.content ?? '{}');

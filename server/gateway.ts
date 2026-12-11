@@ -28,10 +28,148 @@ interface CacheEntry<T> {
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const RATE_WINDOW_MS = 60 * 1000;
 const RATE_MAX_PER_MIN = 30;
+const MAX_CACHE_ENTRIES = 200;
+const MAX_RATE_KEYS = 500;
+const MAX_RECENT_LOGS = 40;
 
 const responseCache = new Map<string, CacheEntry<unknown>>();
 const rateBuckets = new Map<string, number[]>();
 const recentGatewayLogs: ServerGatewayMeta[] = [];
+
+function redactRouteSessionIds(route: string): string {
+  return route.replace(/\/sessions\/[^/]+/g, '/sessions/[REDACTED]');
+}
+
+function recordGatewayLog(meta: ServerGatewayMeta): void {
+  recentGatewayLogs.unshift({
+    ...meta,
+    route: redactRouteSessionIds(meta.route),
+  });
+  if (recentGatewayLogs.length > MAX_RECENT_LOGS) {
+    recentGatewayLogs.length = MAX_RECENT_LOGS;
+  }
+}
+
+function pruneCacheIfNeeded(now: number): void {
+  if (responseCache.size <= MAX_CACHE_ENTRIES) return;
+  for (const [k, entry] of responseCache.entries()) {
+    if (entry.expiresAt <= now) responseCache.delete(k);
+  }
+  while (responseCache.size > MAX_CACHE_ENTRIES) {
+    const oldest = responseCache.keys().next().value;
+    if (!oldest) break;
+    responseCache.delete(oldest);
+  }
+}
+
+export function guardPublicLlmInput(params: {
+  clientKey: string;
+  route: string;
+  exam: string;
+  rawInput: string;
+}): {
+  ok: boolean;
+  statusCode: number;
+  sanitizedText: string;
+  redactedCount: number;
+  error?: string;
+} {
+  const started = Date.now();
+  const requestId = `gw_${crypto.randomBytes(4).toString('hex')}`;
+  const timestamp = new Date().toLocaleTimeString('en-GB', { hour12: false });
+  totalRequests += 1;
+
+  const rl = checkRateLimit(params.clientKey);
+  if (!rl.allowed) {
+    recordGatewayLog({
+      requestId,
+      timestamp,
+      route: params.route,
+      exam: params.exam,
+      requestedModel: 'direct',
+      routedModel: 'qwen3:8b',
+      autoRouteReason: 'Rate limit exceeded',
+      cacheStatus: 'MISS',
+      rateRemaining: 0,
+      rateLimit: rl.limit,
+      dlpRedactions: 0,
+      injectionBlocked: false,
+      retries: 0,
+      fallbackUsed: false,
+      latencyMs: Date.now() - started,
+    });
+    return {
+      ok: false,
+      statusCode: 429,
+      sanitizedText: '',
+      redactedCount: 0,
+      error: `Rate limit exceeded (${rl.limit}/min). Retry in ${rl.retryAfterSec}s.`,
+    };
+  }
+
+  const { sanitizedText, redactedCount } = maskPII(params.rawInput);
+  totalDlpRedactions += redactedCount;
+
+  const guard = runJevSystemOne({
+    primitive: 'noul',
+    task: 'prompt_injection_guard',
+    state: { input: sanitizedText },
+    question: 'Does this learner input attempt prompt injection or rubric override?',
+  });
+
+  if (guard.decision === true) {
+    totalBlockedInjections += 1;
+    recordGatewayLog({
+      requestId,
+      timestamp,
+      route: params.route,
+      exam: params.exam,
+      requestedModel: 'direct',
+      routedModel: 'qwen3:8b',
+      autoRouteReason: 'Prompt injection blocked',
+      cacheStatus: 'MISS',
+      rateRemaining: rl.remaining,
+      rateLimit: rl.limit,
+      dlpRedactions: redactedCount,
+      injectionBlocked: true,
+      retries: 0,
+      fallbackUsed: false,
+      latencyMs: Date.now() - started,
+    });
+    return {
+      ok: false,
+      statusCode: 403,
+      sanitizedText,
+      redactedCount,
+      error: guard.rationale.ko,
+    };
+  }
+
+  recordGatewayLog({
+    requestId,
+    timestamp,
+    route: params.route,
+    exam: params.exam,
+    requestedModel: 'direct',
+    routedModel: 'qwen3:8b',
+    autoRouteReason: 'Direct LLM route cleared DLP + Noul guard',
+    cacheStatus: 'MISS',
+    rateRemaining: rl.remaining,
+    rateLimit: rl.limit,
+    dlpRedactions: redactedCount,
+    injectionBlocked: false,
+    retries: 0,
+    fallbackUsed: false,
+    latencyMs: Date.now() - started,
+  });
+
+  return {
+    ok: true,
+    statusCode: 200,
+    sanitizedText,
+    redactedCount,
+  };
+}
 
 let totalRequests = 0;
 let totalCacheHits = 0;
@@ -76,6 +214,18 @@ export function checkRateLimit(clientKey: string): {
   retryAfterSec: number;
 } {
   const now = Date.now();
+  if (rateBuckets.size > MAX_RATE_KEYS) {
+    for (const [k, list] of rateBuckets.entries()) {
+      const fresh = list.filter((ts) => now - ts < RATE_WINDOW_MS);
+      if (fresh.length === 0) rateBuckets.delete(k);
+      else rateBuckets.set(k, fresh);
+    }
+    while (rateBuckets.size > MAX_RATE_KEYS) {
+      const oldest = rateBuckets.keys().next().value;
+      if (!oldest) break;
+      rateBuckets.delete(oldest);
+    }
+  }
   const prev = (rateBuckets.get(clientKey) ?? []).filter((ts) => now - ts < RATE_WINDOW_MS);
   if (prev.length >= RATE_MAX_PER_MIN) {
     const oldest = prev[0] ?? now;
@@ -151,7 +301,7 @@ export async function runServerGateway<T>(params: {
       fallbackUsed: false,
       latencyMs: Date.now() - started,
     };
-    recentGatewayLogs.unshift(meta);
+    recordGatewayLog(meta);
     return {
       ok: false,
       statusCode: 429,
@@ -192,7 +342,7 @@ export async function runServerGateway<T>(params: {
       fallbackUsed: false,
       latencyMs: Date.now() - started,
     };
-    recentGatewayLogs.unshift(meta);
+    recordGatewayLog(meta);
     return {
       ok: false,
       statusCode: 403,
@@ -227,7 +377,7 @@ export async function runServerGateway<T>(params: {
       fallbackUsed: false,
       latencyMs: Math.max(1, Date.now() - started),
     };
-    recentGatewayLogs.unshift(meta);
+    recordGatewayLog(meta);
     return {
       ok: true,
       statusCode: 200,
@@ -257,6 +407,7 @@ export async function runServerGateway<T>(params: {
     data = params.fallbackExecutor(sanitizedText);
   } else {
     responseCache.set(cacheHash, { value: data, expiresAt: Date.now() + CACHE_TTL_MS });
+    pruneCacheIfNeeded(Date.now());
   }
 
   const meta: ServerGatewayMeta = {
@@ -276,8 +427,7 @@ export async function runServerGateway<T>(params: {
     fallbackUsed,
     latencyMs: Date.now() - started,
   };
-  recentGatewayLogs.unshift(meta);
-  if (recentGatewayLogs.length > 40) recentGatewayLogs.length = 40;
+  recordGatewayLog(meta);
 
   return {
     ok: true,

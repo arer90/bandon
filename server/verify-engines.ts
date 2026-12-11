@@ -27,6 +27,9 @@ import {
 import { buildNaturalSpeechTurns } from '../src/engines/naturalSpeech';
 import { analyzeSpeakingFluency } from '../src/engines/speakingVad';
 import { evaluateLocalModelLicense } from '../src/engines/localLlm';
+import { estimateIrtAbility, selectAdaptiveSprintQuestions } from '../src/engines/irtAdaptive';
+import { computeWordDiff } from '../src/components/WritingDiffView';
+import { getQuestionsForExam } from '../src/data/examBank';
 import { VERIFIED_DRILL_ITEMS } from '../src/data/bandonData';
 
 console.log('Running BandOn MVP Core Engine Verification...');
@@ -201,4 +204,56 @@ assert.equal(jevJson.data?.jsonContent?.hasCounterargument, true);
 assert.equal(typeof jevJson.data?.confidence, 'number');
 console.log('  [PASS] Jev Semantic Find (207 assets) & JSON Content extraction primitives');
 
-console.log('\nAll 12 BandOn core engine checks PASSED.');
+// 13. 2PL-IRT Adaptive Ability Estimator & Fisher-Information Item Selector
+const mockCorrectAttempts = [
+  {
+    id: 'a1',
+    timestamp: '10:00:00',
+    source: 'practice' as const,
+    exam: 'toefl2026' as const,
+    section: 'reading' as const,
+    itemId: 'q1',
+    patternTag: 'toefl_rc_inference',
+    patternLabel: { ko: '추론', en: 'Inference' },
+    correct: true,
+    elapsedSec: 40,
+    paceLimitSec: 60,
+    userAnswer: 'B',
+    correctAnswer: 'B',
+  },
+  {
+    id: 'a2',
+    timestamp: '10:01:00',
+    source: 'practice' as const,
+    exam: 'toefl2026' as const,
+    section: 'reading' as const,
+    itemId: 'q2',
+    patternTag: 'toefl_rc_contrast',
+    patternLabel: { ko: '대조', en: 'Contrast' },
+    correct: true,
+    elapsedSec: 35,
+    paceLimitSec: 60,
+    userAnswer: 'A',
+    correctAnswer: 'A',
+  },
+];
+const irtHigh = estimateIrtAbility(mockCorrectAttempts, 'toefl2026');
+const irtLow = estimateIrtAbility(
+  mockCorrectAttempts.map((a) => ({ ...a, correct: false })),
+  'toefl2026'
+);
+assert.ok(irtHigh.theta > irtLow.theta, 'IRT theta must increase with correct responses');
+const sprintPick = selectAdaptiveSprintQuestions(getQuestionsForExam('toefl2026'), mockCorrectAttempts, 'toefl2026', 5);
+assert.ok(sprintPick.length >= 1, 'Expected Fisher-Info sprint item selection');
+console.log('  [PASS] 2PL-IRT ability estimator (theta convergence) & Fisher-Info sprint selector');
+
+// 14. LCS Word-Level Inline Writing Diff
+const diffTokens = computeWordDiff(
+  'Solar energy is very good for cities.',
+  'Solar energy is beneficial for urban cities.'
+);
+assert.ok(diffTokens.some((t) => t.type === 'del' && t.text === 'very'));
+assert.ok(diffTokens.some((t) => t.type === 'add' && t.text === 'beneficial'));
+console.log('  [PASS] Word-level LCS inline writing diff engine');
+
+console.log('\nAll 14 BandOn core engine checks PASSED.');

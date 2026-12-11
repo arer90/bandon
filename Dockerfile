@@ -1,4 +1,4 @@
-# BandOn Demo — Hugging Face Docker Space (Unified Frontend + Agent API + MCP + HF Inference Router)
+# BandOn Demo — Render Free Docker (Unified Frontend + Agent API + MCP + Free Cloud LLM Router)
 FROM node:22-slim
 
 WORKDIR /app
@@ -10,13 +10,14 @@ RUN npm ci
 # Copy project source & pre-rendered neural MP3 tracks
 COPY . .
 
-# Build hardened frontend bundle into dist/
-RUN npm run build
+# Build hardened frontend bundle into dist/ and grant ownership to non-root node user
+RUN npm run build && chown -R node:node /app
 
-# Hugging Face Spaces routes traffic to port 7860 by default
 ENV NODE_ENV=production
-ENV PORT=7860
+ENV PORT=10000
 ENV HOST=0.0.0.0
-EXPOSE 7860
+EXPOSE 10000
+
+USER node
 
 CMD ["npx", "tsx", "server/index.ts"]

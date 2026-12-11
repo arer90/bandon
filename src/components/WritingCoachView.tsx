@@ -13,6 +13,8 @@ import {
   runManagedWritingCoach,
 } from '../engines/agentsApi';
 import { runLiveLocalWritingCoach } from '../engines/localLlm';
+import { getBandOnAiRequestHeaders } from '../engines/aiRuntimePrefs';
+import { WritingDiffView } from './WritingDiffView';
 import {
   TEMPLATE_SLOTS,
   type PersonalTemplateItem,
@@ -71,7 +73,22 @@ export const WritingCoachView: React.FC<WritingCoachViewProps> = ({
   const [result, setResult] = useState<WritingRubricResult | null>(null);
   const [blockedMsg, setBlockedMsg] = useState<string | null>(null);
   const [running, setRunning] = useState<boolean>(false);
+  const [liveStage, setLiveStage] = useState<0 | 1 | 2 | 3>(0);
   const [runInfo, setRunInfo] = useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (!running) {
+      setLiveStage(0);
+      return;
+    }
+    setLiveStage(1);
+    const t1 = window.setTimeout(() => setLiveStage(2), 320);
+    const t2 = window.setTimeout(() => setLiveStage(3), 900);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+  }, [running]);
   const [revisionCount, setRevisionCount] = useState<number>(0);
 
   // Per-fix slot picker & saved confirmation state
@@ -217,7 +234,7 @@ export const WritingCoachView: React.FC<WritingCoachViewProps> = ({
     try {
       const res = await fetch('/api/v1/local-llm/build-template', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getBandOnAiRequestHeaders(),
         body: JSON.stringify({
           exam: policy.exam,
           skill: 'writing',
@@ -468,6 +485,36 @@ export const WritingCoachView: React.FC<WritingCoachViewProps> = ({
               </button>
             </div>
 
+            {running && (
+              <div className="mt-3 rounded border border-purple-200 bg-purple-50/70 p-3 text-[11px] text-stone-800">
+                <div className="mb-1.5 font-bold text-[#6D28D9]">
+                  {lang === 'ko'
+                    ? 'BandOn AI 채점 파이프라인 진행 중'
+                    : 'BandOn AI Grading Pipeline Running'}
+                </div>
+                <div className="grid gap-1 sm:grid-cols-3">
+                  {(
+                    [
+                      [1, lang === 'ko' ? '① 개인정보 마스킹 · 보안 검사' : '1. DLP Masking & Guard'],
+                      [2, lang === 'ko' ? '② 공식 4대 루브릭 분석' : '2. Official 4-Rubric Scoring'],
+                      [3, lang === 'ko' ? '③ +0.5 밴드 문장·어휘 업그레이드' : '3. +0.5 Band Upgrade'],
+                    ] as const
+                  ).map(([stepNum, label]) => (
+                    <div
+                      key={stepNum}
+                      className={`rounded border px-2 py-1 font-semibold transition ${
+                        liveStage >= stepNum
+                          ? 'border-purple-300 bg-white text-[#6D28D9]'
+                          : 'border-stone-200 bg-stone-50 text-stone-400'
+                      }`}
+                    >
+                      {label}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {blockedMsg && (
               <div className="mt-3 rounded border border-rose-300 bg-rose-50 p-3 text-xs font-semibold text-rose-900">
                 {blockedMsg}
@@ -518,9 +565,12 @@ export const WritingCoachView: React.FC<WritingCoachViewProps> = ({
                   key={idx}
                   className="rounded border border-stone-200 bg-white p-4 text-sm"
                 >
-                  <div className="text-xs text-stone-500 line-through">{fix.original}</div>
-                  <div className="mt-2 flex flex-wrap items-start justify-between gap-3">
-                    <p className="flex-1 exam-serif font-medium text-stone-900">{fix.upgraded}</p>
+                  <div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-stone-500">
+                    {lang === 'ko' ? '인라인 문장 교정 (빨강 삭제 → 초록 업그레이드)' : 'Inline Sentence Diff (Removed -> Upgraded)'}
+                  </div>
+                  <WritingDiffView original={fix.original} upgraded={fix.upgraded} />
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <p className="flex-1 text-xs text-stone-600">{pick(lang, fix.reason)}</p>
                     <div className="flex flex-wrap items-center gap-1.5">
                       <select
                         value={chosenSlot}
@@ -562,7 +612,6 @@ export const WritingCoachView: React.FC<WritingCoachViewProps> = ({
                       </button>
                     </div>
                   </div>
-                  <p className="mt-2 text-xs text-stone-600">{pick(lang, fix.reason)}</p>
                 </div>
               );
             })}

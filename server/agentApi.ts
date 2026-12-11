@@ -33,6 +33,7 @@ export interface AgentSessionEvent {
 
 export interface AgentSession {
   id: string;
+  ownerToken: string;
   agentId: string;
   exam: 'toefl2026' | 'ielts' | 'gre';
   status: 'idle' | 'running' | 'steered' | 'cancelled';
@@ -44,6 +45,7 @@ export interface AgentSession {
   };
   events: AgentSessionEvent[];
   createdAt: string;
+  lastActiveMs: number;
 }
 
 export const BANDON_AGENTS: BandOnAgentSpec[] = [
@@ -84,6 +86,53 @@ export const BANDON_AGENTS: BandOnAgentSpec[] = [
 const sessions = new Map<string, AgentSession>();
 const activeControllers = new Map<string, AbortController>();
 const sseSubscribers = new Map<string, Set<Response>>();
+const MAX_SESSIONS = 200;
+const SESSION_TTL_MS = 30 * 60 * 1000;
+
+function sanitizeSessionForClient(session: AgentSession): Omit<AgentSession, 'ownerToken'> {
+  const { ownerToken: _secret, ...safe } = session;
+  return safe;
+}
+
+function pruneExpiredSessions(): void {
+  const now = Date.now();
+  for (const [id, s] of sessions.entries()) {
+    if (now - s.lastActiveMs > SESSION_TTL_MS) {
+      sessions.delete(id);
+      activeControllers.delete(id);
+      sseSubscribers.delete(id);
+    }
+  }
+  while (sessions.size >= MAX_SESSIONS) {
+    const oldest = sessions.keys().next().value;
+    if (!oldest) break;
+    sessions.delete(oldest);
+    activeControllers.delete(oldest);
+    sseSubscribers.delete(oldest);
+  }
+}
+
+function verifySessionOwner(
+  session: AgentSession,
+  req: { headers: Record<string, unknown>; query?: Record<string, unknown> }
+): boolean {
+  const hdr = String(req.headers['x-bandon-session-token'] ?? '').trim();
+  const qry = String(req.query?.token ?? '').trim();
+  const provided = hdr || qry;
+  if (!provided || provided.length !== session.ownerToken.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(provided), Buffer.from(session.ownerToken));
+}
+
+function detectSkillFromText(text: string, exam: 'toefl2026' | 'ielts' | 'gre'): string {
+  const lower = text.toLowerCase();
+  if (/(speaking|스피킹|말하기|발음|\bsp\b)/i.test(lower)) return exam === 'gre' ? 'verbal' : 'speaking';
+  if (/(listening|청해|리스닝|\blc\b)/i.test(lower)) return exam === 'gre' ? 'verbal' : 'listening';
+  if (/(reading|독해|\brc\b)/i.test(lower)) return exam === 'gre' ? 'verbal' : 'reading';
+  if (/(quant|수리|수학|\bqr\b)/i.test(lower)) return 'quant';
+  if (/(verbal|버벌|\bvr\b)/i.test(lower)) return 'verbal';
+  if (/(writing|라이팅|작문|에세이|반론|awa|\bwr\b)/i.test(lower)) return exam === 'gre' ? 'awa' : 'writing';
+  return exam === 'gre' ? 'verbal' : 'writing';
+}
 
 const DOCS_DIR = path.resolve(process.cwd(), 'docs');
 
@@ -298,6 +347,9 @@ function emitSessionEvent(
     payload,
   };
   session.events.push(ev);
+  if (session.events.length > 50) {
+    session.events.splice(0, session.events.length - 50);
+  }
   const subs = sseSubscribers.get(session.id);
   if (subs) {
     const dataStr = `event: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`;
@@ -318,17 +370,20 @@ export function mountAgentApiRoutes(app: Express) {
     res.json({ ok: true, count: BANDON_AGENTS.length, agents: BANDON_AGENTS });
   });
 
-  // 2. Create Stateful Session (attached to workspace environment + files + calendar)
+  // 2. Create Stateful Session (bound to caller via ownerToken + TTL eviction)
   app.post('/api/v1/sessions', async (req, res) => {
+    pruneExpiredSessions();
     const { agentId, exam, daysUntilExam } = req.body ?? {};
-    const validAgent = BANDON_AGENTS.find((a) => a.id === agentId) ?? BANDON_AGENTS[0];
+    const validAgent = BANDON_AGENTS.find((a) => a.id === agentId) ?? BANDON_AGENTS[3];
     const examTrack =
       exam === 'ielts' || exam === 'gre' || exam === 'toefl2026' ? exam : 'toefl2026';
     const files = await listWorkspaceDocFiles();
-    const id = `sess_${crypto.randomBytes(4).toString('hex')}`;
+    const id = `sess_${crypto.randomBytes(8).toString('hex')}`;
+    const ownerToken = crypto.randomBytes(16).toString('hex');
 
     const session: AgentSession = {
       id,
+      ownerToken,
       agentId: validAgent.id,
       exam: examTrack,
       status: 'idle',
@@ -340,6 +395,7 @@ export function mountAgentApiRoutes(app: Express) {
       },
       events: [],
       createdAt: new Date().toISOString(),
+      lastActiveMs: Date.now(),
     };
     sessions.set(id, session);
     emitSessionEvent(session, 'session.created', {
@@ -347,26 +403,36 @@ export function mountAgentApiRoutes(app: Express) {
       exam: examTrack,
       attachedFiles: session.environment.availableFiles.length,
     });
-    res.status(201).json({ ok: true, session });
+    res.status(201).json({ ok: true, ownerToken, session: sanitizeSessionForClient(session) });
   });
 
-  // 3. Get Session State
+  // 3. Get Session State (owner-verified)
   app.get('/api/v1/sessions/:id', (req, res) => {
     const session = sessions.get(req.params.id);
     if (!session) {
       res.status(404).json({ ok: false, error: 'Session not found' });
       return;
     }
-    res.json({ ok: true, session });
+    if (!verifySessionOwner(session, req)) {
+      res.status(403).json({ ok: false, error: 'Forbidden: invalid session token' });
+      return;
+    }
+    session.lastActiveMs = Date.now();
+    res.json({ ok: true, session: sanitizeSessionForClient(session) });
   });
 
-  // 4. Live Server-Sent Events (SSE) Stream for a Session
+  // 4. Live Server-Sent Events (SSE) Stream for a Session (owner-verified)
   app.get('/api/v1/sessions/:id/events', (req, res) => {
     const session = sessions.get(req.params.id);
     if (!session) {
       res.status(404).json({ ok: false, error: 'Session not found' });
       return;
     }
+    if (!verifySessionOwner(session, req)) {
+      res.status(403).json({ ok: false, error: 'Forbidden: invalid session token' });
+      return;
+    }
+    session.lastActiveMs = Date.now();
     if (req.query.format === 'json') {
       res.json({ ok: true, sessionId: session.id, events: session.events });
       return;
@@ -387,13 +453,22 @@ export function mountAgentApiRoutes(app: Express) {
     });
   });
 
-  // 5. Run Agent Turn (Protected by AI Gateway + Jev Primitives + Tool Calls + AbortController!)
+  // 5. Run Agent Turn (Owner-verified + Single-Flight + AI Gateway + Jev Primitives)
   app.post('/api/v1/sessions/:id/turns', async (req, res) => {
     const session = sessions.get(req.params.id);
     if (!session) {
       res.status(404).json({ ok: false, error: 'Session not found' });
       return;
     }
+    if (!verifySessionOwner(session, req)) {
+      res.status(403).json({ ok: false, error: 'Forbidden: invalid session token' });
+      return;
+    }
+    if (session.status === 'running') {
+      res.status(409).json({ ok: false, error: 'Another turn is already running for this session.' });
+      return;
+    }
+    session.lastActiveMs = Date.now();
     const { message, model } = req.body ?? {};
     const userMsg = String(message ?? 'Analyze my weakest area and schedule next 5 days');
     const controller = new AbortController();
@@ -408,6 +483,8 @@ export function mountAgentApiRoutes(app: Express) {
     const combinedPrompt = session.steeringDirective
       ? `[STEERING OVERRIDE: ${session.steeringDirective}]\n${userMsg}`
       : userMsg;
+
+    const targetSkill = detectSkillFromText(combinedPrompt, session.exam);
 
     // Run through real AI Gateway (Rate-Limit + DLP + Prompt-Injection Noul Guard + Cache + Auto-Routing)
     const gwResult = await runServerGateway({
@@ -433,13 +510,23 @@ export function mountAgentApiRoutes(app: Express) {
           topMatch: sem.decision,
         });
 
-        // Jev Choice to route optimal action
+        // Jev Choice to route optimal action based on actual detected target skill
+        const skillOptions: Record<string, string> = {
+          reading: 'RC Contrast & Inference Drill',
+          listening: 'LC Main Idea & Signal-Word Drill',
+          writing: 'Writing Concession & Rubric Clinic',
+          speaking: 'Speaking 45s Auto-Timer Studio',
+          verbal: 'GRE Verbal Polarity & TC/SE Drill',
+          quant: 'GRE Quant Counterexample Clinic',
+          awa: 'GRE AWA Issue Concession Clinic',
+        };
+        const primaryAction = skillOptions[targetSkill] ?? 'Writing Concession & Rubric Clinic';
         const routeChoice = runJevSystemOne({
           primitive: 'choice',
           task: 'next_action_router',
-          state: { skill: 'writing', elapsedSec: 50, text: sanitized },
+          state: { skill: targetSkill, elapsedSec: 50, text: sanitized },
           question: 'Choose the highest-leverage next study module.',
-          options: ['Writing Concession Clinic', 'Speaking 45s Auto-Timer', 'RC Contrast Drill', 'FSRS Vocab 180'],
+          options: [primaryAction, 'FSRS Vocab 180', 'RC Contrast & Inference Drill', 'Speaking 45s Auto-Timer Studio'],
         });
         emitSessionEvent(session, 'jev.decision', {
           primitive: 'choice',
@@ -447,23 +534,25 @@ export function mountAgentApiRoutes(app: Express) {
           confidence: routeChoice.confidence,
         });
 
-        // Tool call: generate D-Day calendar snippet
+        // Tool call: generate D-Day calendar snippet prioritizing the steered skill!
         const cal = generateStudyCalendar({
           exam: session.exam,
           daysUntilExam: session.environment.calendarDays,
-          weakSkill: session.steeringDirective ? 'writing' : 'reading',
+          weakSkill: targetSkill,
         });
         emitSessionEvent(session, 'tool.call', {
           tool: 'bandon_get_study_calendar',
           scheduledDays: cal.length,
+          weakSkill: targetSkill,
         });
 
         return {
           routedModel,
+          targetSkill,
           reply: session.steeringDirective
-            ? `[Steering 반영됨: "${session.steeringDirective}"] ${routeChoice.decision}로 즉시 전환했습니다. 관련 학습 자산 ${sem.matches?.length ?? 0}건과 ${cal.length}일 캘린더를 갱신했습니다.`
-            : `AI Gateway(${routedModel}) + Jev 분석 완료: 추천 다음 훈련은 '${routeChoice.decision}' (신뢰도 ${Math.round((routeChoice.confidence ?? 0.8) * 100)}%)이며, ${cal.length}일 D-Day 캘린더가 준비되었습니다.`,
-          recommendedAction: String(routeChoice.decision),
+            ? `[방향 조정 반영: "${session.steeringDirective}"] 집중 영역을 ${targetSkill.toUpperCase()} 중심으로 전환했고, 추천 훈련 '${primaryAction}'과 관련 학습 자산 ${sem.matches?.length ?? 0}건·${cal.length}일 일정을 갱신했습니다.`
+            : `BandOn 규칙 라우터 분석 완료: 추천 다음 훈련은 '${primaryAction}'(${targetSkill.toUpperCase()})이며, ${cal.length}일 D-Day 캘린더를 준비했습니다.`,
+          recommendedAction: primaryAction,
           confidence: routeChoice.confidence ?? 0.82,
           semanticMatches: sem.matches ?? [],
           calendarPreview: cal.slice(0, 3),
@@ -473,17 +562,20 @@ export function mountAgentApiRoutes(app: Express) {
       },
       fallbackExecutor: () => ({
         routedModel: 'rule-fallback',
+        targetSkill,
         reply: 'Fallback mode activated: review top-priority weak rubric criterion in Prescriptions.',
         recommendedAction: 'Writing Concession Clinic',
         confidence: 0.78,
         semanticMatches: [] as { id: string; type: string; title: string; snippet: string; score: number }[],
-        calendarPreview: generateStudyCalendar({ exam: session.exam, daysUntilExam: 5, weakSkill: 'writing' }).slice(0, 3),
+        calendarPreview: generateStudyCalendar({ exam: session.exam, daysUntilExam: 5, weakSkill: targetSkill }).slice(0, 3),
         tipsCount: PART_STRATEGY_TIPS.length,
         clinicCount: REMEDIATION_CLINIC_DRILLS.length,
       }),
     });
 
-    activeControllers.delete(session.id);
+    if (activeControllers.get(session.id) === controller) {
+      activeControllers.delete(session.id);
+    }
 
     if (!gwResult.ok) {
       session.status = 'idle';
@@ -513,11 +605,15 @@ export function mountAgentApiRoutes(app: Express) {
     });
   });
 
-  // 6. Steering: Live-Redirect an Active Session
+  // 6. Steering: Live-Redirect an Active Session (owner-verified)
   app.post('/api/v1/sessions/:id/steer', (req, res) => {
     const session = sessions.get(req.params.id);
     if (!session) {
       res.status(404).json({ ok: false, error: 'Session not found' });
+      return;
+    }
+    if (!verifySessionOwner(session, req)) {
+      res.status(403).json({ ok: false, error: 'Forbidden: invalid session token' });
       return;
     }
     const directive = String(req.body?.directive ?? '').trim();
@@ -527,15 +623,20 @@ export function mountAgentApiRoutes(app: Express) {
     }
     session.steeringDirective = directive;
     session.status = 'steered';
+    session.lastActiveMs = Date.now();
     const ev = emitSessionEvent(session, 'session.steered', { directive });
-    res.json({ ok: true, session, event: ev });
+    res.json({ ok: true, session: sanitizeSessionForClient(session), event: ev });
   });
 
-  // 7. Cancelling: Abort In-Flight Agent Execution
+  // 7. Cancelling: Abort In-Flight Agent Execution (owner-verified)
   app.post('/api/v1/sessions/:id/cancel', (req, res) => {
     const session = sessions.get(req.params.id);
     if (!session) {
       res.status(404).json({ ok: false, error: 'Session not found' });
+      return;
+    }
+    if (!verifySessionOwner(session, req)) {
+      res.status(403).json({ ok: false, error: 'Forbidden: invalid session token' });
       return;
     }
     const ctrl = activeControllers.get(session.id);
@@ -544,10 +645,11 @@ export function mountAgentApiRoutes(app: Express) {
       activeControllers.delete(session.id);
     }
     session.status = 'cancelled';
+    session.lastActiveMs = Date.now();
     const ev = emitSessionEvent(session, 'session.cancelled', {
       reason: String(req.body?.reason ?? 'Cancelled by learner'),
     });
-    res.json({ ok: true, session, event: ev });
+    res.json({ ok: true, session: sanitizeSessionForClient(session), event: ev });
   });
 
   // 8. Environment Files Tool (Sandboxed File Reader for docs/)

@@ -13,6 +13,7 @@ import {
 } from '../src/data/bandonData';
 import {
   checkOpenContentLicense,
+  maskPII,
   runProtectedJevCall,
 } from '../src/engines/aiGateway';
 import {
@@ -26,18 +27,126 @@ import {
   callLocalWeaknessAnalyzer,
   callStatelessWritingLlm,
   getOllamaServerStatus,
+  type ByokCredentials,
+  type ByokProvider,
 } from './llmClient';
+import {
+  isLocalCliBridgeAllowed,
+  parseRequestedLocalCli,
+  type LocalCliProvider,
+} from './localCliBridge';
 import { evaluateLocalModelLicense } from '../src/engines/localLlm';
 import { runJevSystemOne } from '../src/engines/jevSystemOne';
 import type { GatewayConfig, JevRequest } from '../src/types/bandon';
-import { getGatewayTelemetry } from './gateway';
+import { checkRateLimit, getGatewayTelemetry, guardPublicLlmInput } from './gateway';
 import { mountAgentApiRoutes } from './agentApi';
 import { mountMcpExtensionRoutes } from './mcpExtension';
 
 const execFileAsync = promisify(execFile);
-const ttsWavCache = new Map<string, Buffer>();
+const ttsAudioCache = new Map<string, { buf: Buffer; contentType: string }>();
+const OLLAMA_HOST = process.env.OLLAMA_HOST ?? 'http://127.0.0.1:11434';
 
-const app = express();
+const DEFAULT_ALLOWED_ORIGINS = new Set([
+  'https://bandon.onrender.com',
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+  'http://localhost:8787',
+  'http://127.0.0.1:8787',
+  ...(process.env.VERCEL_URL ? [`https://${process.env.VERCEL_URL}`] : []),
+  ...(process.env.ALLOWED_ORIGINS ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean),
+]);
+
+function isAllowedOrigin(origin?: string): boolean {
+  if (!origin) return true;
+  if (DEFAULT_ALLOWED_ORIGINS.has(origin)) return true;
+  if (/^https:\/\/bandon[a-z0-9-]*\.vercel\.app$/i.test(origin)) return true;
+  return false;
+}
+
+const VALID_BYOK_PROVIDERS = new Set<string>(['openai', 'anthropic', 'gemini', 'groq']);
+
+function extractRequestAiOverrides(req: express.Request): {
+  localCli: LocalCliProvider | null;
+  byok: ByokCredentials | null;
+  cliBlockedOnCloud: boolean;
+} {
+  const requestedCli = parseRequestedLocalCli(req.headers['x-bandon-local-cli']);
+  if (requestedCli && !isLocalCliBridgeAllowed()) {
+    return { localCli: null, byok: null, cliBlockedOnCloud: true };
+  }
+  const rawProv = String(req.headers['x-bandon-user-provider'] ?? '').trim().toLowerCase();
+  const rawKey = String(req.headers['x-bandon-user-api-key'] ?? '').trim();
+  const byok: ByokCredentials | null =
+    VALID_BYOK_PROVIDERS.has(rawProv) && rawKey.length >= 10
+      ? { provider: rawProv as ByokProvider, apiKey: rawKey }
+      : null;
+  return { localCli: requestedCli, byok, cliBlockedOnCloud: false };
+}
+
+function mergeServerSafeGatewayConfig(clientCfg?: Partial<GatewayConfig>): GatewayConfig {
+  return {
+    ...gatewayConfig,
+    ...(clientCfg ?? {}),
+    // Server security invariants cannot be disabled by client payloads
+    piiMaskingEnabled: true,
+    promptInjectionShield: true,
+    licenseWhitelistStrict: true,
+  };
+}
+
+export function validateGeneratedMcq(
+  candidate: unknown
+): {
+  title: string;
+  passage: string;
+  question: string;
+  choices: { key: string; text: string }[];
+  correctAnswer: string;
+  evidenceSpan: string;
+  explanationKo: string;
+  explanationEn: string;
+} | null {
+  if (!candidate || typeof candidate !== 'object') return null;
+  const obj = candidate as Record<string, unknown>;
+  const title = String(obj.title ?? '').trim();
+  const passage = String(obj.passage ?? '').trim();
+  const question = String(obj.question ?? '').trim();
+  if (title.length < 4 || passage.length < 40 || question.length < 10) return null;
+  if (!Array.isArray(obj.choices) || obj.choices.length !== 4) return null;
+
+  const choices: { key: string; text: string }[] = [];
+  const seenKeys = new Set<string>();
+  for (const rawChoice of obj.choices) {
+    if (!rawChoice || typeof rawChoice !== 'object') return null;
+    const c = rawChoice as Record<string, unknown>;
+    const key = String(c.key ?? '').trim().toUpperCase();
+    const text = String(c.text ?? '').trim();
+    if (!/^[A-D]$/.test(key) || seenKeys.has(key) || text.length < 2) return null;
+    seenKeys.add(key);
+    choices.push({ key, text });
+  }
+
+  const rawAns = String(obj.correctAnswer ?? '').trim();
+  const ansMatch = rawAns.match(/^(?:answer\s*[:\-]\s*)?\(?([A-D])\)?(?:[\.\)\s]|$)/i);
+  const normalizedAns = ansMatch ? ansMatch[1].toUpperCase() : '';
+  if (!normalizedAns || !seenKeys.has(normalizedAns)) return null;
+
+  return {
+    title,
+    passage,
+    question,
+    choices,
+    correctAnswer: normalizedAns,
+    evidenceSpan: String(obj.evidenceSpan ?? '').trim(),
+    explanationKo: String(obj.explanationKo ?? '').trim(),
+    explanationEn: String(obj.explanationEn ?? '').trim(),
+  };
+}
+
+export const app = express();
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
 app.use((_req, res, next) => {
@@ -48,7 +157,17 @@ app.use((_req, res, next) => {
   res.setHeader('X-Robots-Tag', 'noindex, nofollow, noai');
   next();
 });
-app.use(cors());
+app.use(
+  cors({
+    origin(origin, callback) {
+      if (isAllowedOrigin(origin)) {
+        callback(null, true);
+        return;
+      }
+      callback(null, false);
+    },
+  })
+);
 app.use(express.json({ limit: '256kb' }));
 
 let gatewayConfig: GatewayConfig = { ...DEFAULT_GATEWAY_CONFIG };
@@ -99,6 +218,11 @@ const MAC_VOICE_MAP: Record<string, string> = {
 };
 
 app.post('/api/v1/tts/speak', async (req, res) => {
+  const rl = checkRateLimit(req.ip || 'local');
+  if (!rl.allowed) {
+    res.status(429).json({ error: `Rate limit exceeded. Retry in ${rl.retryAfterSec}s.` });
+    return;
+  }
   const rawText = String(req.body?.text ?? '').trim();
   const accent = String(req.body?.accent ?? 'us_female');
   const speed = Math.min(1.3, Math.max(0.75, Number(req.body?.speed ?? 1.0)));
@@ -122,11 +246,11 @@ app.post('/api/v1/tts/speak', async (req, res) => {
     .update(`neural|${accent}|${speed.toFixed(2)}|${cleanText}`)
     .digest('hex');
 
-  const cached = ttsWavCache.get(cacheKey);
+  const cached = ttsAudioCache.get(cacheKey);
   if (cached) {
-    res.setHeader('Content-Type', 'audio/mpeg');
+    res.setHeader('Content-Type', cached.contentType);
     res.setHeader('X-TTS-Engine', 'neural-cache-hit');
-    res.send(cached);
+    res.send(cached.buf);
     return;
   }
 
@@ -151,7 +275,7 @@ app.post('/api/v1/tts/speak', async (req, res) => {
     clearTimeout(t);
     if (kRes.ok) {
       const buf = Buffer.from(await kRes.arrayBuffer());
-      ttsWavCache.set(cacheKey, buf);
+      ttsAudioCache.set(cacheKey, { buf, contentType: 'audio/wav' });
       res.setHeader('Content-Type', 'audio/wav');
       res.setHeader('X-TTS-Engine', 'kokoro-82m');
       res.send(buf);
@@ -184,11 +308,11 @@ app.post('/api/v1/tts/speak', async (req, res) => {
     ]);
     const mp3Buf = await fs.readFile(tmpMp3);
     await fs.unlink(tmpMp3).catch(() => {});
-    if (ttsWavCache.size > 120) {
-      const firstKey = ttsWavCache.keys().next().value;
-      if (firstKey) ttsWavCache.delete(firstKey);
+    if (ttsAudioCache.size > 120) {
+      const firstKey = ttsAudioCache.keys().next().value;
+      if (firstKey) ttsAudioCache.delete(firstKey);
     }
-    ttsWavCache.set(cacheKey, mp3Buf);
+    ttsAudioCache.set(cacheKey, { buf: mp3Buf, contentType: 'audio/mpeg' });
     res.setHeader('Content-Type', 'audio/mpeg');
     res.setHeader('X-TTS-Engine', `neural:${edgeVoice}`);
     res.send(mp3Buf);
@@ -224,26 +348,53 @@ app.post('/api/v1/tts/speak', async (req, res) => {
   }
 });
 
-// Local Open-Weight LLM Speaking Coach + Dynamic Examiner Follow-Up (qwen3:8b / gpt-oss:20b)
+// Local Open-Weight LLM Speaking Coach + Dynamic Examiner Follow-Up (Protected by Server AI Gateway)
 app.post('/api/v1/local-llm/speaking-coach', async (req, res) => {
   const { exam, prompt, transcript, model, lang } = req.body ?? {};
+  const overrides = extractRequestAiOverrides(req);
+  if (overrides.cliBlockedOnCloud) {
+    res.status(403).json({ ok: false, error: 'Local subscription CLI mode is strictly local-only and disabled on cloud deployments.' });
+    return;
+  }
+  const gw = guardPublicLlmInput({
+    clientKey: req.ip || 'local',
+    route: '/api/v1/local-llm/speaking-coach',
+    exam: String(exam ?? 'toefl2026'),
+    rawInput: String(transcript ?? ''),
+  });
+  if (!gw.ok) {
+    res.status(gw.statusCode).json({ ok: false, error: gw.error });
+    return;
+  }
   const chosenModel = model === 'gpt-oss:20b' ? 'gpt-oss:20b' : 'qwen3:8b';
   const out = await callLocalSpeakingCoach({
     exam: String(exam ?? 'toefl2026'),
     prompt: String(prompt ?? ''),
-    transcript: String(transcript ?? ''),
+    transcript: gw.sanitizedText,
     model: chosenModel,
     lang: lang === 'en' ? 'en' : 'ko',
+    localCli: overrides.localCli,
+    byok: overrides.byok,
   });
   res.status(out.ok ? 200 : 503).json(out);
 });
 
-// Local Open-Weight LLM Personal Keyword + Grammar Template Co-Creator
+// Local Open-Weight LLM Personal Keyword + Grammar Template Co-Creator (Protected by Server AI Gateway)
 app.post('/api/v1/local-llm/build-template', async (req, res) => {
   const { exam, skill, keywords, grammarPattern, tipTitle, model, lang } = req.body ?? {};
+  const gw = guardPublicLlmInput({
+    clientKey: req.ip || 'local',
+    route: '/api/v1/local-llm/build-template',
+    exam: String(exam ?? 'toefl2026'),
+    rawInput: `${String(keywords ?? '')} ${String(grammarPattern ?? '')}`,
+  });
+  if (!gw.ok) {
+    res.status(gw.statusCode).json({ ok: false, error: gw.error });
+    return;
+  }
   const chosenModel = model === 'gpt-oss:20b' ? 'gpt-oss:20b' : 'qwen3:8b';
-  const kwText = String(keywords ?? 'empirical data and urban sustainability').trim();
-  const grText = String(grammarPattern ?? 'Admittedly, ..., however, ...').trim();
+  const kwText = maskPII(String(keywords ?? 'empirical data and urban sustainability').trim()).sanitizedText;
+  const grText = maskPII(String(grammarPattern ?? 'Admittedly, ..., however, ...').trim()).sanitizedText;
   const started = Date.now();
 
   try {
@@ -257,7 +408,9 @@ app.post('/api/v1/local-llm/build-template', async (req, res) => {
       `Return ONLY valid JSON: {"templateSentence":"...","usageTip":"short ${lang === 'en' ? 'English' : 'Korean'} tip (1 sentence)"}`,
     ].join('\n');
 
-    const r = await fetch('http://127.0.0.1:11434/api/chat', {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 15000);
+    const r = await fetch(`${OLLAMA_HOST}/api/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -275,22 +428,24 @@ app.post('/api/v1/local-llm/build-template', async (req, res) => {
         options: { temperature: 0.4, num_predict: chosenModel === 'gpt-oss:20b' ? 1200 : 400 },
         messages: [{ role: 'user', content: prompt }],
       }),
+      signal: ctrl.signal,
     });
-    if (r.ok) {
-      const data = (await r.json()) as { message?: { content?: string } };
-      const raw = data.message?.content ?? '';
-      const parsed = JSON.parse(raw) as { templateSentence?: string; usageTip?: string };
-      if (parsed.templateSentence) {
-        res.json({
-          ok: true,
-          modelUsed: chosenModel,
-          latencyMs: Date.now() - started,
-          templateSentence: parsed.templateSentence.trim(),
-          usageTip: (parsed.usageTip ?? '').trim(),
-        });
-        return;
-      }
+    clearTimeout(t);
+    if (!r.ok) throw new Error(`Ollama HTTP ${r.status}`);
+    const data = (await r.json()) as { message?: { content?: string } };
+    const raw = data.message?.content ?? '';
+    const parsed = JSON.parse(raw) as { templateSentence?: string; usageTip?: string };
+    if (parsed.templateSentence) {
+      res.json({
+        ok: true,
+        modelUsed: chosenModel,
+        latencyMs: Date.now() - started,
+        templateSentence: parsed.templateSentence.trim(),
+        usageTip: (parsed.usageTip ?? '').trim(),
+      });
+      return;
     }
+    throw new Error('Empty Ollama template output');
   } catch {
     // Fallback to free cloud LLM (`GROQ_API_KEY` / `GEMINI_API_KEY` / `HF_TOKEN`) when running online
     const cloud = await callCloudFreeLlmJson({
@@ -350,12 +505,12 @@ const OPEN_CONTENT_SEEDS: Record<
 > = {
   toefl2026: [
     {
-      sourceName: 'OpenStax Biology 2e',
-      sourceUrl: 'https://openstax.org/books/biology-2e',
+      sourceName: 'PLOS ONE Open Access',
+      sourceUrl: 'https://journals.plos.org/plosone',
       license: 'CC BY 4.0',
       topic: 'Mycorrhizal fungi nutrient exchange in boreal forest ecosystems',
       fallback: {
-        title: 'Mycorrhizal Networks and Boreal Nutrient Allocation (OpenStax CC BY 4.0)',
+        title: 'Mycorrhizal Networks and Boreal Nutrient Allocation (BandOn Original · CC BY Topic)',
         passage:
           'In nitrogen-poor boreal forests, conifer roots rarely absorb sufficient mineral nutrients on their own. Instead, over 85 percent of tree species form mutualistic associations with ectomycorrhizal fungi whose fine hyphae penetrate soil pores far narrower than root hairs. In exchange for up to 20 percent of the tree’s photosynthetic carbohydrates, the fungal network supplies dissolved phosphorus and nitrogen. Recent isotopic tracing demonstrates that shaded saplings can even receive carbon routed through shared fungal filaments from taller canopy trees, though ecologists still debate whether this transfer reflects passive source-sink gradients rather than active parental nurturing.',
         question: 'According to the passage, why do ecologists remain cautious about calling carbon transfer between trees "active nurturing"?',
@@ -377,7 +532,7 @@ const OPEN_CONTENT_SEEDS: Record<
       license: 'Public Domain',
       topic: 'Urban albedo surfaces and heat-island cooling effects',
       fallback: {
-        title: 'Surface Albedo and Urban Heat-Island Mitigation (NASA Public Domain)',
+        title: 'Surface Albedo and Urban Heat-Island Mitigation (BandOn Original · NASA Topic)',
         passage:
           'Dark asphalt streets and bitumen rooftops absorb roughly 80 to 95 percent of incoming solar radiation, re-emitting it as thermal infrared heat well past sunset. Satellite thermal imagery collected by NASA indicates that replacing conventional roofing with high-albedo reflective coatings can lower rooftop surface temperatures by 25 to 30 degrees Celsius during peak afternoon irradiance. However, urban climatologists caution that reflective pavements alone are insufficient in humid coastal cities unless paired with street-level tree canopies, because reflected shortwave radiation can increase radiant heat load on pedestrians walking directly above bright surfaces.',
         question: 'What limitation of high-albedo pavements in humid coastal cities does the passage identify?',
@@ -401,7 +556,7 @@ const OPEN_CONTENT_SEEDS: Record<
       license: 'CC BY 4.0',
       topic: 'Grid-scale battery storage cost declines and renewable curtailment',
       fallback: {
-        title: 'Battery Storage Costs and Renewable Integration (OWID CC BY 4.0)',
+        title: 'Battery Storage Costs and Renewable Integration (BandOn Original · OWID Topic)',
         passage:
           'Between 2010 and 2024, utility-scale lithium-ion battery pack costs fell by more than 85 percent, largely driven by manufacturing scale and cathode chemistry improvements. While lower capital costs have enabled grid operators to store midday solar surpluses for evening peak demand, storage duration remains a structural bottleneck. Most commercial installations discharge at full capacity for only two to four hours, meaning multi-day winter wind lulls still require complementary clean firm power or long-distance transmission interconnects rather than batteries alone.',
         question: 'Do the following statements agree with the passage? "Current commercial battery installations are sufficient by themselves to cover multi-day winter wind shortages."',
@@ -420,12 +575,12 @@ const OPEN_CONTENT_SEEDS: Record<
   ],
   gre: [
     {
-      sourceName: 'Project Gutenberg · OpenStax Philosophy',
-      sourceUrl: 'https://openstax.org/books/introduction-philosophy',
-      license: 'CC BY 4.0',
+      sourceName: 'Project Gutenberg Humanities',
+      sourceUrl: 'https://www.gutenberg.org',
+      license: 'Public Domain',
       topic: 'Epistemic humility and empirical falsifiability in scientific consensus',
       fallback: {
-        title: 'Empirical Revision and Scientific Consensus (OpenStax CC BY 4.0)',
+        title: 'Empirical Revision and Scientific Consensus (BandOn Original · Humanities Topic)',
         passage:
           'Historians of science frequently observe that durable scientific consensus rarely emerges from an absence of dissent; rather, it consolidates when rival hypotheses are subjected to rigorous empirical falsification. A theory that appears (i) _______ against anomalous observations is paradoxically fragile, because insulating core claims with ad hoc adjustments erodes its predictive power. Conversely, frameworks that specify clear conditions under which they would fail earn greater epistemic credibility precisely through their (ii) _______ to refutation.',
         question: 'Select the pair of words that best completes blanks (i) and (ii) in logical contrast.',
@@ -450,6 +605,17 @@ app.post('/api/v1/open-content/generate-item', async (req, res) => {
   const model = req.body?.model === 'gpt-oss:20b' ? 'gpt-oss:20b' : 'qwen3:8b';
   const lang = req.body?.lang === 'en' ? 'en' : 'ko';
 
+  const gw = guardPublicLlmInput({
+    clientKey: req.ip || 'local',
+    route: '/api/v1/open-content/generate-item',
+    exam,
+    rawInput: `${exam} ${section}`,
+  });
+  if (!gw.ok) {
+    res.status(gw.statusCode).json({ ok: false, error: gw.error });
+    return;
+  }
+
   const pool = OPEN_CONTENT_SEEDS[exam] ?? OPEN_CONTENT_SEEDS.toefl2026;
   const seed = pool[Math.floor(Math.random() * pool.length)];
 
@@ -473,12 +639,14 @@ Return ONLY valid JSON with keys:
 
   const userPrompt = `Create 1 brand-new original ${exam.toUpperCase()} ${section} practice item on this CC BY 4.0 / Public Domain topic: "${seed.topic}". Ensure ONLY ONE choice is unequivocally correct.`;
 
-  // Try local Ollama first, then Hugging Face Router (`HF_TOKEN`), then verified CC BY/PD fallback
-  let generated: typeof seed.fallback | null = null;
+  // Try local Ollama first, then free cloud LLM router, then verified original fallback
+  let generated: ReturnType<typeof validateGeneratedMcq> = null;
   let modelUsed = 'open-content-verified';
 
   try {
-    const r = await fetch(`${process.env.OLLAMA_HOST ?? 'http://127.0.0.1:11434'}/api/chat`, {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 15000);
+    const r = await fetch(`${OLLAMA_HOST}/api/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -491,20 +659,22 @@ Return ONLY valid JSON with keys:
           { role: 'user', content: userPrompt },
         ],
       }),
+      signal: ctrl.signal,
     });
-    if (r.ok) {
-      const data = (await r.json()) as { message?: { content?: string } };
-      const raw = data.message?.content ?? '';
-      const start = raw.indexOf('{');
-      const end = raw.lastIndexOf('}');
-      if (start >= 0 && end > start) {
-        const parsed = JSON.parse(raw.slice(start, end + 1)) as typeof seed.fallback;
-        if (parsed.passage && Array.isArray(parsed.choices) && parsed.choices.length === 4 && parsed.correctAnswer) {
-          generated = parsed;
-          modelUsed = model;
-        }
+    clearTimeout(t);
+    if (!r.ok) throw new Error(`Ollama HTTP ${r.status}`);
+    const data = (await r.json()) as { message?: { content?: string } };
+    const raw = data.message?.content ?? '';
+    const start = raw.indexOf('{');
+    const end = raw.lastIndexOf('}');
+    if (start >= 0 && end > start) {
+      const validated = validateGeneratedMcq(JSON.parse(raw.slice(start, end + 1)));
+      if (validated) {
+        generated = validated;
+        modelUsed = model;
       }
     }
+    if (!generated) throw new Error('Invalid local generated MCQ');
   } catch {
     const cloud = await callCloudFreeLlmJson({
       modelAlias: model,
@@ -513,16 +683,12 @@ Return ONLY valid JSON with keys:
       maxTokens: 1400,
       temperature: 0.45,
     });
-    const parsedCloud = cloud.parsed as typeof seed.fallback | undefined;
-    if (
-      cloud.ok &&
-      parsedCloud?.passage &&
-      Array.isArray(parsedCloud.choices) &&
-      parsedCloud.choices.length === 4 &&
-      parsedCloud.correctAnswer
-    ) {
-      generated = parsedCloud;
-      modelUsed = cloud.modelId;
+    if (cloud.ok && cloud.parsed) {
+      const validatedCloud = validateGeneratedMcq(cloud.parsed);
+      if (validatedCloud) {
+        generated = validatedCloud;
+        modelUsed = cloud.modelId;
+      }
     }
   }
 
@@ -535,7 +701,7 @@ Return ONLY valid JSON with keys:
       sourceName: seed.sourceName,
       sourceUrl: seed.sourceUrl,
       license: seed.license,
-      verifiedByGateway: true,
+      verifiedByGateway: licenseVerdict.allowed,
     },
     questionItem: {
       id: `open_gen_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -545,17 +711,17 @@ Return ONLY valid JSON with keys:
       paceSec: 75,
       patternTag: `${exam}_open_generated`,
       patternLabel: { ko: `오픈 콘텐츠 AI 변형 (${seed.license})`, en: `Open-Content AI Item (${seed.license})` },
-      subType: `${seed.sourceName} (${seed.license})`,
+      subType: `BandOn Original · ${seed.sourceName} Topic (${seed.license})`,
       title: item.title,
       passage: item.passage,
       question: item.question,
       choices: item.choices,
-      correctAnswer: String(item.correctAnswer).trim().charAt(0).toUpperCase(),
+      correctAnswer: item.correctAnswer,
       evidenceSpan: item.evidenceSpan,
       ruleTitle: { ko: '오픈 라이선스 원문 근거 대조', en: 'Open-Source Evidence Verification' },
       ruleSummary: {
-        ko: `검증된 오픈 소스(${seed.sourceName}, ${seed.license}) 기반 변형 문항입니다. 본문 핵심 근거 구절과 정확히 일치하는 선택지만 고르세요.`,
-        en: `Verified open-license item (${seed.sourceName}, ${seed.license}). Match the exact evidence span in the passage.`,
+        ko: `검증된 오픈 주제(${seed.sourceName}, ${seed.license}) 기반 오리지널 문항입니다. 본문 핵심 근거 구절과 정확히 일치하는 선택지만 고르세요.`,
+        en: `Original item inspired by verified open topic (${seed.sourceName}, ${seed.license}). Match the exact evidence span in the passage.`,
       },
       explanation: {
         ko: item.explanationKo || seed.fallback.explanationKo,
@@ -565,22 +731,48 @@ Return ONLY valid JSON with keys:
   });
 });
 
-// Local Open-Weight LLM Cumulative Weakness Pattern Analyzer (qwen3:8b / gpt-oss:20b)
+// Local Open-Weight LLM Cumulative Weakness Pattern Analyzer (Protected by Server AI Gateway)
 app.post('/api/v1/local-llm/weakness-analysis', async (req, res) => {
   const { exam, model, attempts, lang } = req.body ?? {};
+  const overrides = extractRequestAiOverrides(req);
+  if (overrides.cliBlockedOnCloud) {
+    res.status(403).json({ ok: false, error: 'Local subscription CLI mode is strictly local-only and disabled on cloud deployments.' });
+    return;
+  }
+  const gw = guardPublicLlmInput({
+    clientKey: req.ip || 'local',
+    route: '/api/v1/local-llm/weakness-analysis',
+    exam: String(exam ?? 'ielts'),
+    rawInput: JSON.stringify(Array.isArray(attempts) ? attempts.slice(0, 40) : []),
+  });
+  if (!gw.ok) {
+    res.status(gw.statusCode).json({ ok: false, error: gw.error });
+    return;
+  }
   const chosenModel = model === 'gpt-oss:20b' ? 'gpt-oss:20b' : 'qwen3:8b';
   const out = await callLocalWeaknessAnalyzer({
     exam: String(exam ?? 'ielts'),
     model: chosenModel,
     attempts: Array.isArray(attempts) ? attempts : [],
     lang: lang === 'en' ? 'en' : 'ko',
+    localCli: overrides.localCli,
+    byok: overrides.byok,
   });
   res.status(out.ok ? 200 : 503).json(out);
 });
 
-// Local Open-Weight LLM Structured JSON Writing Coach
+// Local Open-Weight LLM Structured JSON Writing Coach (Protected by Server AI Gateway: Rate Limit + DLP + Noul Injection Guard)
 app.post('/api/v1/local-llm/writing-coach', async (req, res) => {
   const { essay, model, policy, lang } = req.body ?? {};
+  const overrides = extractRequestAiOverrides(req);
+  if (overrides.cliBlockedOnCloud) {
+    res.status(403).json({
+      ok: false,
+      liveLocal: false,
+      error: 'Local subscription CLI mode is strictly local-only and disabled on cloud deployments.',
+    });
+    return;
+  }
   const chosenModel = String(model ?? 'qwen3:8b');
   const lic = evaluateLocalModelLicense(chosenModel);
 
@@ -594,15 +786,35 @@ app.post('/api/v1/local-llm/writing-coach', async (req, res) => {
     return;
   }
 
+  const gw = guardPublicLlmInput({
+    clientKey: req.ip || 'local',
+    route: '/api/v1/local-llm/writing-coach',
+    exam: String(policy?.exam ?? 'ielts'),
+    rawInput: String(essay ?? ''),
+  });
+  if (!gw.ok) {
+    res.status(gw.statusCode).json({
+      ok: false,
+      liveLocal: false,
+      modelUsed: chosenModel,
+      error: gw.error,
+    });
+    return;
+  }
+
   const out = await callLocalOllamaWritingCoach({
-    sanitizedEssay: String(essay ?? ''),
+    sanitizedEssay: gw.sanitizedText,
     model: chosenModel,
     policy: policy ?? DEFAULT_POLICY,
     lang: lang === 'en' ? 'en' : 'ko',
+    localCli: overrides.localCli,
+    byok: overrides.byok,
   });
 
   const isLive =
     out.mode === 'live_ollama' ||
+    out.mode === 'live_local_cli' ||
+    out.mode === 'live_byok' ||
     out.mode === 'live_groq' ||
     out.mode === 'live_gemini' ||
     out.mode === 'live_hf';
@@ -611,25 +823,37 @@ app.post('/api/v1/local-llm/writing-coach', async (req, res) => {
     liveLocal: isLive,
     modelUsed: out.model,
     latencyMs: out.latencyMs,
+    dlpRedactions: gw.redactedCount,
     parsed: out.parsed,
     error: out.error,
   });
 });
 
-// Stateless Direct LLM Writing Coach (ZDR-contract compatible; falls back cleanly if no API key set)
+// Stateless Direct LLM Writing Coach (Server-enforced DLP + Injection Guard; client config cannot disable guards)
 app.post('/api/v1/llm/writing-coach', async (req, res) => {
   const { essay, policy, config } = req.body ?? {};
+  const safeCfg = mergeServerSafeGatewayConfig(config);
+  const gw = guardPublicLlmInput({
+    clientKey: req.ip || 'local',
+    route: '/api/v1/llm/writing-coach',
+    exam: String(policy?.exam ?? 'ielts'),
+    rawInput: String(essay ?? ''),
+  });
+  if (!gw.ok) {
+    res.status(gw.statusCode).json({ ok: false, error: gw.error });
+    return;
+  }
   const result = runManagedWritingCoach({
-    essay: String(essay ?? ''),
+    essay: gw.sanitizedText,
     policy: policy ?? DEFAULT_POLICY,
-    gatewayConfig: config ?? gatewayConfig,
+    gatewayConfig: safeCfg,
   });
   if (!result.ok) {
     res.status(403).json(result);
     return;
   }
   const llm = await callStatelessWritingLlm({
-    sanitizedEssay: String(essay ?? ''),
+    sanitizedEssay: gw.sanitizedText,
     policy: policy ?? DEFAULT_POLICY,
   });
   res.status(200).json({ ...result, llmMode: llm.mode, llmModel: llm.model, liveJson: llm.content });
@@ -644,26 +868,28 @@ app.post('/api/v1/rules/build-sentence', (req, res) => {
   res.json({ correct: exact, costUsd: 0, llmUsed: false });
 });
 
-// Managed Agents API — Writing Rubric Coach (Legacy alias)
+// Managed Agents API — Writing Rubric Coach (Legacy alias — server-enforced guards)
 app.post('/api/v1/agents/sessions/writing-coach', (req, res) => {
   const { essay, policy, config } = req.body ?? {};
+  const safeCfg = mergeServerSafeGatewayConfig(config);
   const result = runManagedWritingCoach({
     essay: String(essay ?? ''),
     policy: policy ?? DEFAULT_POLICY,
-    gatewayConfig: config ?? gatewayConfig,
+    gatewayConfig: safeCfg,
   });
-  res.setHeader('X-ZDR-Enforced', String((config ?? gatewayConfig).zeroDataRetention));
+  res.setHeader('X-ZDR-Enforced', String(safeCfg.zeroDataRetention));
   res.status(result.ok ? 200 : 403).json(result);
 });
 
-// Managed Agents API + Hermes Memory — 1:1 Study Coach
+// Managed Agents API + Hermes Memory — 1:1 Study Coach (server-enforced guards)
 app.post('/api/v1/agents/sessions/hermes-coach', (req, res) => {
   const { message, memory, policy, config } = req.body ?? {};
+  const safeCfg = mergeServerSafeGatewayConfig(config);
   const result = runHermesCoachChat({
     message: String(message ?? ''),
     memory: memory ?? INITIAL_HERMES_MEMORY,
     policy: policy ?? DEFAULT_POLICY,
-    gatewayConfig: config ?? gatewayConfig,
+    gatewayConfig: safeCfg,
   });
   res.status(result.ok ? 200 : 403).json(result);
 });
@@ -718,6 +944,8 @@ app.get(/^\/(?!api\/|mcp).*/, async (_req, res, next) => {
 
 const PORT = Number(process.env.PORT ?? 8787);
 const HOST = process.env.HOST ?? '0.0.0.0';
-app.listen(PORT, HOST, () => {
-  console.log(`[BandOn API] Listening on http://${HOST}:${PORT}`);
-});
+if (process.env.BANDON_NO_LISTEN !== '1') {
+  app.listen(PORT, HOST, () => {
+    console.log(`[BandOn API] Listening on http://${HOST}:${PORT}`);
+  });
+}

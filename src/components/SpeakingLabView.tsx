@@ -33,6 +33,7 @@ import {
   startLiveEnglishStt,
   type LiveSttHandle,
 } from '../engines/liveSpeechStt';
+import { getBandOnAiRequestHeaders } from '../engines/aiRuntimePrefs';
 import {
   extractPronunciationDrillsFromText,
   TEMPLATE_SLOTS,
@@ -487,7 +488,7 @@ export const SpeakingLabView: React.FC<SpeakingLabViewProps> = ({
     try {
       const res = await fetch('/api/v1/local-llm/speaking-coach', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getBandOnAiRequestHeaders(),
         body: JSON.stringify({
           exam: policy.exam,
           prompt: currentPrompt.prompt,
@@ -549,7 +550,7 @@ export const SpeakingLabView: React.FC<SpeakingLabViewProps> = ({
     try {
       const res = await fetch('/api/v1/local-llm/build-template', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getBandOnAiRequestHeaders(),
         body: JSON.stringify({
           exam: policy.exam,
           skill: 'speaking',

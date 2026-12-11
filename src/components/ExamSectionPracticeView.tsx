@@ -29,6 +29,8 @@ import {
   type ExamSection,
 } from '../data/examBank';
 import { checkOpenContentLicense } from '../engines/aiGateway';
+import { getBandOnAiRequestHeaders } from '../engines/aiRuntimePrefs';
+import verifiedOpenBankRaw from '../data/verifiedOpenBank.json';
 import {
   type PersonalTemplateItem,
   type TemplateSlotKind,
@@ -50,6 +52,8 @@ interface ExamSectionPracticeViewProps {
   exam: ExamTrack;
   initialSection?: ExamSection;
   focusSections: ExamSection[];
+  focusMode?: boolean;
+  onToggleFocusMode?: () => void;
   onUpdateFocusSections: (next: ExamSection[]) => void;
   attempts: AttemptRecord[];
   policy: PersonalizationPolicy;
@@ -73,6 +77,7 @@ interface ExamSectionPracticeViewProps {
 }
 
 const ALL_SECTION_TASK_ID = '__ALL_IN_SECTION__';
+const VERIFIED_OPEN_BANK = verifiedOpenBankRaw as unknown as ExamQuestion[];
 
 function getVerifiedOpenSourceTag(q: ExamQuestion): { label: string; license: string } {
   if (q.id.startsWith('open_gen_') && q.subType) {
@@ -96,12 +101,16 @@ function getVerifiedOpenSourceTag(q: ExamQuestion): { label: string; license: st
     return { label: 'BandOn Original Quant + SymPy Counterexample', license: 'CC0 Original' };
   }
   if (q.section === 'verbal') {
-    return { label: 'OpenStax · Project Gutenberg Style Original', license: 'CC BY 4.0 / PD' };
+    const ok = checkOpenContentLicense('https://www.gutenberg.org', 'Public Domain');
+    return {
+      label: ok.allowed ? 'Project Gutenberg · PLOS ONE Style Original' : 'BandOn Original',
+      license: 'Public Domain / CC BY 4.0',
+    };
   }
-  const ok = checkOpenContentLicense('https://openstax.org/books/biology-2e', 'CC BY 4.0');
+  const ok = checkOpenContentLicense('https://earthobservatory.nasa.gov', 'Public Domain');
   return {
-    label: ok.allowed ? 'OpenStax · NASA Academic Open Content' : 'BandOn Original',
-    license: 'CC BY 4.0 / PD',
+    label: ok.allowed ? 'NASA · PLOS ONE Academic Open Content' : 'BandOn Original',
+    license: 'Public Domain / CC BY 4.0',
   };
 }
 
@@ -110,6 +119,8 @@ export const ExamSectionPracticeView: React.FC<ExamSectionPracticeViewProps> = (
   exam,
   initialSection,
   focusSections,
+  focusMode = false,
+  onToggleFocusMode,
   onUpdateFocusSections,
   attempts,
   policy,
@@ -196,13 +207,16 @@ export const ExamSectionPracticeView: React.FC<ExamSectionPracticeViewProps> = (
   );
 
   const baseQuestionsPool = useMemo(() => {
+    const preVerified = VERIFIED_OPEN_BANK.filter(
+      (v) => v.exam === exam && v.section === activeSection && (isViewingAllInSection || v.taskId === activeTask?.id)
+    );
     const core = isViewingAllInSection
       ? sectionQuestionItems
       : activeTask
         ? getQuestionsForTask(activeTask.id)
         : [];
-    return [...matchingGenerated, ...core];
-  }, [isViewingAllInSection, sectionQuestionItems, activeTask, matchingGenerated]);
+    return [...matchingGenerated, ...preVerified, ...core];
+  }, [isViewingAllInSection, sectionQuestionItems, activeTask, matchingGenerated, exam, activeSection]);
 
   const handleGenerateOpenContentQuestion = async () => {
     setGeneratingOpenItem(true);
@@ -210,7 +224,7 @@ export const ExamSectionPracticeView: React.FC<ExamSectionPracticeViewProps> = (
     try {
       const r = await fetch('/api/v1/open-content/generate-item', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getBandOnAiRequestHeaders(),
         body: JSON.stringify({
           exam,
           section: activeSection,
@@ -706,7 +720,26 @@ export const ExamSectionPracticeView: React.FC<ExamSectionPracticeViewProps> = (
               </span>
             </div>
 
-            <div className="flex items-center gap-3 text-xs">
+            <div className="flex items-center gap-2 text-xs">
+              {onToggleFocusMode && (
+                <button
+                  type="button"
+                  onClick={onToggleFocusMode}
+                  className={`rounded border px-2.5 py-1 text-[11px] font-semibold ${
+                    focusMode
+                      ? 'border-emerald-300 bg-emerald-400/20 text-emerald-100'
+                      : 'border-white/25 text-white/90 hover:bg-white/10'
+                  }`}
+                >
+                  {focusMode
+                    ? lang === 'ko'
+                      ? '집중 해제'
+                      : 'Exit Focus'
+                    : lang === 'ko'
+                      ? '집중 모드'
+                      : 'Focus'}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() =>
@@ -790,7 +823,21 @@ export const ExamSectionPracticeView: React.FC<ExamSectionPracticeViewProps> = (
               ) : (
                 <>
                   <div className="whitespace-pre-line exam-serif text-[15px] leading-7 text-stone-800">
-                    {currentQ.passage}
+                    {(() => {
+                      if (!submitted || !currentQ.evidenceSpan) return currentQ.passage;
+                      const needle = currentQ.evidenceSpan.trim();
+                      const idx = currentQ.passage.toLowerCase().indexOf(needle.toLowerCase());
+                      if (idx < 0 || needle.length < 6) return currentQ.passage;
+                      return (
+                        <>
+                          {currentQ.passage.slice(0, idx)}
+                          <mark className="rounded bg-amber-200/80 px-1 py-0.5 font-semibold text-stone-950 ring-1 ring-amber-400">
+                            {currentQ.passage.slice(idx, idx + needle.length)}
+                          </mark>
+                          {currentQ.passage.slice(idx + needle.length)}
+                        </>
+                      );
+                    })()}
                   </div>
                   {currentQ.visualType === 'ielts_green_roof' && <IeltsGreenRoofDiagramSvg />}
                   {currentQ.visualType === 'toefl_campus_map' && <ToeflCampusMapSvg />}

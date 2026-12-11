@@ -38,7 +38,7 @@ export function runJevSystemOne(req: JevRequest): JevResponse {
       const hits = INJECTION_PATTERNS.filter((re) => re.test(rawText)).length;
       const detected = hits > 0;
       const noulProb = Number((detected ? Math.min(0.99, 0.88 + hits * 0.05) : 0.03).toFixed(3));
-      const latencyMs = Math.max(70, Math.round(performance.now() - started + 82));
+      const latencyMs = Math.max(1, Math.round(performance.now() - started));
       return {
         id: uid('jev'),
         model: 'jev-system-one-v1',

@@ -6,6 +6,7 @@ import type {
   WritingRubricResult,
 } from '../types/bandon';
 import { executeThroughAIGateway } from './aiGateway';
+import { getBandOnAiRequestHeaders } from './aiRuntimePrefs';
 import { runDeterministicWritingChecks } from './agentsApi';
 
 export type LocalModelTier = 'fast_router' | 'standard_coach' | 'deep_grader';
@@ -122,6 +123,8 @@ export interface LocalLlmStatus {
   recommendedFast: string;
   recommendedCoach: string;
   recommendedDeep: string;
+  localSubscriptionClis?: ('claude' | 'codex' | 'agy')[];
+  isCloudDeployment?: boolean;
 }
 
 export const WRITING_COACH_JSON_SCHEMA = {
@@ -335,7 +338,7 @@ export async function runLiveLocalWritingCoach(params: {
   try {
     const res = await fetch('/api/v1/local-llm/writing-coach', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getBandOnAiRequestHeaders(),
       body: JSON.stringify({
         essay: sanitizedEssay,
         model: params.model,
