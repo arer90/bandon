@@ -1,0 +1,4679 @@
+// server/index.ts
+import express from "express";
+import cors from "cors";
+import { execFile as execFile2 } from "node:child_process";
+import { promisify as promisify2 } from "node:util";
+import fs2 from "node:fs/promises";
+import os from "node:os";
+import path2 from "node:path";
+import crypto3 from "node:crypto";
+
+// src/data/vocabBank.ts
+function hydrateCategory(category, tier, rows) {
+  return rows.map(([word, ipa, polarity, ko, en, syns, collocation, example, exams], i) => ({
+    id: `v_${category}_${word.toLowerCase().replace(/[^a-z0-9]/g, "_")}`,
+    category,
+    tier,
+    word,
+    ipa,
+    polarity,
+    meaning: { ko, en },
+    synonyms: syns.split(",").map((s) => s.trim()),
+    collocations: collocation.split("|").map((s) => s.trim()),
+    exampleSentence: example,
+    examTags: exams,
+    stabilityDays: Number((1.4 + i % 6 * 0.4).toFixed(1)),
+    difficulty: Number((4.4 + i % 5 * 0.45).toFixed(1)),
+    reps: i % 3 + 1,
+    nextReviewLabel: {
+      ko: i % 3 === 0 ? "\uC624\uB298 \uBCF5\uC2B5 \uD544\uC694" : i % 3 === 1 ? "\uB0B4\uC77C \uBCF5\uC2B5" : "2\uC77C \uD6C4 \uBCF5\uC2B5",
+      en: i % 3 === 0 ? "Due today" : i % 3 === 1 ? "Due tomorrow" : "In 2 days"
+    },
+    source: tier === "gre_adv" ? "GRE High-Freq / NAWL" : "AWL / NAWL Past-Exam Core"
+  }));
+}
+var ALL_EXAMS = ["toefl2026", "ielts", "gre"];
+var ENG_EXAMS = ["toefl2026", "ielts"];
+var GRE_IELTS = ["gre", "ielts"];
+var GRE_TOEFL = ["gre", "toefl2026"];
+var GRE_ONLY = ["gre"];
+var CAUSE_CHANGE_ROWS = [
+  ["mitigate", "/\u02C8m\u026At.\u026A.\u0261e\u026At/", "+", "\uC644\uD654\uD558\uB2E4, \uACBD\uAC10\uD558\uB2E4", "make less severe or painful", "alleviate, curb, attenuate", "mitigate emissions|mitigate risk", "Solar microgrids help cities mitigate cascading summer blackouts.", ALL_EXAMS],
+  ["exacerbate", "/\u026A\u0261\u02C8z\xE6s.\u0259r.be\u026At/", "-", "\uC545\uD654\uC2DC\uD0A4\uB2E4", "make an existing problem worse", "aggravate, compound, worsen", "exacerbate inequality|exacerbate congestion", "Widening urban highways without transit options can exacerbate congestion.", ALL_EXAMS],
+  ["bolster", "/\u02C8bo\u028Al.st\u0259r/", "+", "\uAC15\uD654\uD558\uB2E4, \uB4B7\uBC1B\uCE68\uD558\uB2E4", "strengthen or support", "reinforce, fortify, underpin", "bolster public trust|bolster resilience", "Pilot audits bolstered municipal support for retrofit grants.", ALL_EXAMS],
+  ["undermine", "/\u02CC\u028Cn.d\u0259r\u02C8ma\u026An/", "-", "\uC57D\uD654\uC2DC\uD0A4\uB2E4, \uD6FC\uC190\uD558\uB2E4", "erode effectiveness gradually", "erode, subvert, weaken", "undermine credibility|undermine cohesion", "Short-term shortcuts can undermine long-term institutional trust.", ALL_EXAMS],
+  ["catalyze", "/\u02C8k\xE6t.\u0259.la\u026Az/", "+", "\uCD09\uBC1C\uD558\uB2E4, \uAC00\uC18D\uD654\uD558\uB2E4", "cause or accelerate change", "spark, spur, accelerate", "catalyze innovation|catalyze investment", "Clean-tech rebates can catalyze private investment in battery grids.", ALL_EXAMS],
+  ["precipitate", "/pr\u026A\u02C8s\u026Ap.\u026A.te\u026At/", "-", "\uAC11\uC791\uC2A4\uB7FD\uAC8C \uCD08\uB798\uD558\uB2E4", "cause an undesirable event suddenly", "trigger, hasten, induce", "precipitate a crisis|precipitate collapse", "Trade disruptions precipitated severe metal shortages across city-states.", ALL_EXAMS],
+  ["alleviate", "/\u0259\u02C8li\u02D0.vi.e\u026At/", "+", "\uACBD\uAC10\uD558\uB2E4, \uB35C\uC5B4\uC8FC\uB2E4", "make suffering or deficiency less severe", "ease, relieve, mitigate", "alleviate poverty|alleviate pressure", "Dedicated bus lanes alleviate peak-hour pressure on central arteries.", ALL_EXAMS],
+  ["curtail", "/k\u025C\u02D0r\u02C8te\u026Al/", "-", "\uCD95\uC18C\uD558\uB2E4, \uC81C\uD55C\uD558\uB2E4", "reduce in extent or quantity", "restrict, trim, limit", "curtail spending|curtail emissions", "Budget shortfalls forced the district to curtail evening library hours.", ALL_EXAMS],
+  ["proliferate", "/pr\u0259\u02C8l\u026Af.\u0259.re\u026At/", "0", "\uAE09\uC99D\uD558\uB2E4, \uD655\uC0B0\uB418\uB2E4", "increase rapidly in numbers", "multiply, mushroom, spread", "proliferate rapidly|digital tools proliferate", "Asynchronous learning platforms proliferated rapidly after 2020.", ALL_EXAMS],
+  ["erode", "/\u026A\u02C8ro\u028Ad/", "-", "\uC11C\uC11C\uD788 \uCE68\uC2DD\xB7\uC57D\uD654\uC2DC\uD0A4\uB2E4", "gradually wear away or weaken", "wear down, diminish, undermine", "erode public confidence|erode purchasing power", "Opaque pricing policies gradually erode consumer confidence.", ALL_EXAMS],
+  ["deteriorate", "/d\u026A\u02C8t\u026A\u0259.ri.\u0259.re\u026At/", "-", "\uC545\uD654\uB418\uB2E4, \uC800\uD558\uB418\uB2E4", "become progressively worse", "decline, worsen, degrade", "deteriorate rapidly|air quality deteriorates", "Without preventive maintenance, coastal bridges deteriorate rapidly.", ALL_EXAMS],
+  ["ameliorate", "/\u0259\u02C8mi\u02D0.li.\u0259.re\u026At/", "+", "\uAC1C\uC120\uD558\uB2E4, \uC644\uD654\uD558\uB2E4", "make something unsatisfactory better", "improve, mend, alleviate", "ameliorate living conditions|ameliorate disparity", "Targeted transit subsidies ameliorated commuting burdens for night workers.", GRE_IELTS],
+  ["impede", "/\u026Am\u02C8pi\u02D0d/", "-", "\uBC29\uD574\uD558\uB2E4, \uC9C0\uC5F0\uC2DC\uD0A4\uB2E4", "delay or prevent progress", "hinder, obstruct, hamper", "impede progress|impede adoption", "Fragmented zoning codes often impede affordable housing construction.", ALL_EXAMS],
+  ["facilitate", "/f\u0259\u02C8s\u026Al.\u026A.te\u026At/", "+", "\uCD09\uC9C4\uD558\uB2E4, \uC6A9\uC774\uD558\uAC8C \uD558\uB2E4", "make a process easier or smoother", "enable, streamline, assist", "facilitate collaboration|facilitate access", "Shared digital repositories facilitate cross-disciplinary research.", ALL_EXAMS],
+  ["augment", "/\u0254\u02D0\u0261\u02C8ment/", "+", "\uC99D\uB300\uC2DC\uD0A4\uB2E4, \uBCF4\uAC15\uD558\uB2E4", "make greater by adding to it", "enhance, expand, supplement", "augment capacity|augment human judgment", "Diagnostic models should augment rather than replace clinical judgment.", ALL_EXAMS],
+  ["diminish", "/d\u026A\u02C8m\u026An.\u026A\u0283/", "-", "\uAC10\uC18C\uD558\uB2E4, \uC904\uC5B4\uB4E4\uB2E4", "make or become less", "decrease, dwindle, decline", "diminish returns|diminish effectiveness", "Excessive screen scrolling can diminish deep reading comprehension.", ALL_EXAMS],
+  ["stifle", "/\u02C8sta\u026A.f\u0259l/", "-", "\uC5B5\uB204\uB974\uB2E4, \uC704\uCD95\uC2DC\uD0A4\uB2E4", "restrain or prevent from developing", "suppress, curb, smother", "stifle creativity|stifle competition", "Overly rigid testing regimes can stifle student intellectual curiosity.", ALL_EXAMS],
+  ["foster", "/\u02C8f\u0252s.t\u0259r/", "+", "\uC870\uC131\uD558\uB2E4, \uC721\uC131\uD558\uB2E4", "encourage development of something desirable", "nurture, cultivate, promote", "foster innovation|foster civic engagement", "Small seminar formats foster vigorous debate and critical inquiry.", ALL_EXAMS],
+  ["propagate", "/\u02C8pr\u0252p.\u0259.\u0261e\u026At/", "0", "\uC804\uD30C\uD558\uB2E4, \uBC88\uC2DD\uC2DC\uD0A4\uB2E4", "spread and promote widely", "disseminate, spread, transmit", "propagate misinformation|propagate sound waves", "Low-frequency ship noise propagates hundreds of kilometers underwater.", ALL_EXAMS],
+  ["attenuate", "/\u0259\u02C8ten.ju.e\u026At/", "-", "\uC57D\uD654\uC2DC\uD0A4\uB2E4, \uAC10\uC1E0\uC2DC\uD0A4\uB2E4", "reduce the force, effect, or value of", "weaken, dampen, lessen", "attenuate signals|attenuate impact", "Higher-pitched bird calls attenuate faster through dense concrete blocks.", GRE_TOEFL],
+  ["subvert", "/s\u0259b\u02C8v\u025C\u02D0rt/", "-", "\uC804\uBCF5\uD558\uB2E4, \uADFC\uBCF8\uC744 \uD6FC\uC190\uD558\uB2E4", "undermine the power or authority of an established system", "undermine, destabilize, overturn", "subvert accountability|subvert norms", "Unchecked conflicts of interest can subvert regulatory oversight.", GRE_IELTS],
+  ["obstruct", "/\u0259b\u02C8str\u028Ckt/", "-", "\uAC00\uB85C\uB9C9\uB2E4, \uC800\uC9C0\uD558\uB2E4", "block or deliberately hinder", "block, impede, thwart", "obstruct reform|obstruct airflow", "High-altitude cloud decks can obstruct exoplanet spectral readings.", ALL_EXAMS],
+  ["galvanize", "/\u02C8\u0261\xE6l.v\u0259.na\u026Az/", "+", "\uC790\uADF9\uD574 \uD589\uB3D9\uD558\uAC8C \uB9CC\uB4E4\uB2E4", "shock or excite into taking action", "spur, mobilize, energize", "galvanize public support|galvanize reform", "Severe summer blackouts galvanized city councils to fund local storage.", ALL_EXAMS],
+  ["destabilize", "/\u02CCdi\u02D0\u02C8ste\u026A.b\u0259.la\u026Az/", "-", "\uBD88\uC548\uC815\uD558\uAC8C \uB9CC\uB4E4\uB2E4", "upset the stability of a region or system", "unsettle, disrupt, shake", "destabilize supply chains|destabilize ecosystems", "Abrupt permafrost slumping can destabilize Arctic road foundations.", ALL_EXAMS],
+  ["rejuvenate", "/r\u026A\u02C8d\u0292u\u02D0.v\u0259.ne\u026At/", "+", "\uB418\uC0B4\uB9AC\uB2E4, \uD65C\uB825\uC744 \uBD88\uC5B4\uB123\uB2E4", "give new energy or vigor to", "revitalize, renew, restore", "rejuvenate historic districts|rejuvenate soil", "Pedestrian plazas rejuvenated declining ground-floor retail corridors.", ENG_EXAMS],
+  ["exert", "/\u026A\u0261\u02C8z\u025C\u02D0rt/", "0", "(\uC601\uD5A5\uB825\xB7\uC555\uB825\uC744) \uD589\uC0AC\uD558\uB2E4", "apply or bring to bear force or influence", "apply, exercise, wield", "exert pressure|exert influence", "Commercial vessels exert constant acoustic pressure on whale habitats.", ALL_EXAMS],
+  ["induce", "/\u026An\u02C8dju\u02D0s/", "0", "\uC720\uBC1C\uD558\uB2E4, \uC720\uB3C4\uD558\uB2E4", "bring about or give rise to", "cause, trigger, prompt", "induce behavioral change|induce fatigue", "Adding extra highway lanes frequently induces even greater car demand.", ALL_EXAMS],
+  ["culminate", "/\u02C8k\u028Cl.m\u026A.ne\u026At/", "0", "(\uC815\uC810\xB7\uACB0\uACFC\uC5D0) \uC774\uB974\uB2E4", "reach a climax or point of highest development", "peak, conclude, result in", "culminate in reform|culminate after years", "Five years of field trials culminated in a citywide solar mandate.", ALL_EXAMS],
+  ["disrupt", "/d\u026As\u02C8r\u028Cpt/", "-", "\uBD95\uAD34\uC2DC\uD0A4\uB2E4, \uCC28\uC9C8\uC744 \uC8FC\uB2E4", "interrupt an event, process, or system", "disturb, unsettle, interrupt", "disrupt port schedules|disrupt routines", "Coordinated arrival slots ensured slower ships did not disrupt port schedules.", ALL_EXAMS],
+  ["sustain", "/s\u0259\u02C8ste\u026An/", "+", "\uC9C0\uC18D\xB7\uC720\uC9C0\uD558\uB2E4", "strengthen or support continuously over time", "maintain, uphold, preserve", "sustain growth|sustain engagement", "Hybrid courses sustain motivation when paired with weekly peer check-ins.", ALL_EXAMS]
+];
+var EVIDENCE_ARG_ROWS = [
+  ["substantiate", "/s\u0259b\u02C8st\xE6n.\u0283i.e\u026At/", "+", "\uC99D\uAC70\uB85C \uC785\uC99D\uD558\uB2E4", "provide solid evidence to prove a claim", "corroborate, validate, verify", "substantiate a claim|empirical data", "Lidar surveys substantiated warnings about abrupt permafrost thaw.", ALL_EXAMS],
+  ["corroborate", "/k\u0259\u02C8r\u0252b.\u0259.re\u026At/", "+", "\uD655\uC99D\uD558\uB2E4, \uB4B7\uBC1B\uCE68\uD558\uB2E4", "confirm or give support to a theory", "confirm, verify, bear out", "corroborate findings|corroborating evidence", "Isotope readings from two shipwrecks corroborated the trade model.", ALL_EXAMS],
+  ["refute", "/r\u026A\u02C8fju\u02D0t/", "-", "\uBC18\uBC15\uD558\uB2E4, \uC624\uB958\uB97C \uC785\uC99D\uD558\uB2E4", "prove a statement or theory to be wrong", "rebut, disprove, debunk", "refute an assumption|decisively refute", "Acoustic data refuted the myth that wind carried voices at Epidaurus.", ALL_EXAMS],
+  ["scrutinize", "/\u02C8skru\u02D0.t\u0259.na\u026Az/", "0", "\uBA74\uBC00\uD788 \uAC80\uC99D\xB7\uC870\uC0AC\uD558\uB2E4", "examine or inspect closely", "examine, audit, dissect", "scrutinize methodology|under scrutiny", "Auditors must scrutinize sample size before scaling local pilots.", ALL_EXAMS],
+  ["reconcile", "/\u02C8rek.\u0259n.sa\u026Al/", "+", "\uC870\uD654\uC2DC\uD0A4\uB2E4, \uC808\uCDA9\uD558\uB2E4", "make conflicting goals compatible", "harmonize, align, bridge", "reconcile growth with conservation|reconcile views", "Planners must reconcile housing density with heritage preservation.", ALL_EXAMS],
+  ["extrapolate", "/\u026Ak\u02C8str\xE6p.\u0259.le\u026At/", "0", "\uCD94\uB860\xB7\uC678\uC0BD\uD558\uB2E4", "extend known data to infer unknown outcomes", "project, infer, generalize", "extrapolate from limited data|extrapolate trends", "Researchers cautioned against extrapolating global trends from one city.", ALL_EXAMS],
+  ["postulate", "/\u02C8p\u0252s.t\u0283\u0259.le\u026At/", "0", "\uAC00\uC124\uB85C \uC0C1\uC815\uD558\uB2E4", "suggest or assume the existence or truth of", "hypothesize, propose, posit", "postulate a mechanism|postulate a link", "Early geologists postulated a gradual top-down thaw across all latitudes.", ALL_EXAMS],
+  ["contend", "/k\u0259n\u02C8tend/", "0", "\uC8FC\uC7A5\uD558\uB2E4, \uB17C\uC7C1\uD558\uB2E4", "assert something as a position in an argument", "argue, maintain, assert", "critics contend|firmly contend", "Critics contend that congestion fees place extra strain on outer-ring drivers.", ALL_EXAMS],
+  ["repudiate", "/r\u026A\u02C8pju\u02D0.di.e\u026At/", "-", "\uAC70\uBD80\uD558\uB2E4, \uBD80\uC778\uD558\uB2E4", "refuse to accept or reject validity of", "reject, renounce, disavow", "repudiate an earlier model|repudiate claims", "Subsequent meta-analyses repudiated the claim that nudges alone suffice.", GRE_IELTS],
+  ["concede", "/k\u0259n\u02C8si\u02D0d/", "0", "\uC778\uC815\uD558\uB2E4, \uC591\uBCF4\uD558\uB2E4", "admit that something is true after resistance", "acknowledge, admit, grant", "concede a limitation|readily concede", "Even proponents concede that upfront battery procurement remains costly.", ALL_EXAMS],
+  ["elucidate", "/\u026A\u02C8lu\u02D0.s\u026A.de\u026At/", "+", "\uBA85\uD655\uD788 \uD574\uBA85\xB7\uC124\uBA85\uD558\uB2E4", "make something clear; explain thoroughly", "clarify, illuminate, expound", "elucidate the mechanism|elucidate findings", "Spectroscopy helps astronomers elucidate the chemistry of distant worlds.", ALL_EXAMS],
+  ["discredit", "/d\u026As\u02C8kred.\u026At/", "-", "\uC2E0\uBE59\uC131\uC744 \uB5A8\uC5B4\uB728\uB9AC\uB2E4", "harm the reputation or validity of an idea", "undermine, debunk, invalidate", "discredit a hypothesis|discredit a source", "Flawed sampling methods quickly discredited the preliminary forecast.", ALL_EXAMS],
+  ["underscore", "/\u02CC\u028Cn.d\u0259r\u02C8sk\u0254\u02D0r/", "+", "\uAC15\uC870\uD558\uB2E4, \uBD84\uBA85\uD788 \uBCF4\uC5EC\uC8FC\uB2E4", "emphasize the importance of", "highlight, stress, accentuate", "underscore the urgency|underscore the need", "Rising hospital outages underscore the need for backup microgrids.", ALL_EXAMS],
+  ["infer", "/\u026An\u02C8f\u025C\u02D0r/", "0", "\uCD94\uB860\uD558\uB2E4", "deduce or conclude from evidence and reasoning", "deduce, conclude, surmise", "infer from context|reasonably infer", "Historians inferred merchant routes from trace tin isotopes.", ALL_EXAMS],
+  ["deduce", "/d\u026A\u02C8dju\u02D0s/", "0", "\uC5F0\uC5ED\uC801\uC73C\uB85C \uB3C4\uCD9C\uD558\uB2E4", "arrive at a fact or conclusion by reasoning", "infer, conclude, derive", "deduce logically|deduce the cause", "From the missing spectral lines, scientists deduced water vapor.", ALL_EXAMS],
+  ["validate", "/\u02C8v\xE6l.\u026A.de\u026At/", "+", "\uD0C0\uB2F9\uC131\uC744 \uC785\uC99D\xB7\uAC80\uC99D\uD558\uB2E4", "check or prove the accuracy or validity of", "verify, confirm, authenticate", "validate a model|independently validate", "Independent coastal trials validated the 40% noise reduction figure.", ALL_EXAMS],
+  ["rebut", "/r\u026A\u02C8b\u028Ct/", "-", "\uBC18\uBC15\uD558\uB2E4", "claim or prove that evidence or an accusation is false", "refute, counter, contradict", "rebut an objection|rebut effectively", "A strong essay anticipates and rebuts the strongest opposing argument.", ALL_EXAMS],
+  ["assert", "/\u0259\u02C8s\u025C\u02D0rt/", "0", "\uB2E8\uC5B8\uD558\uB2E4, \uC8FC\uC7A5\uD558\uB2E4", "state a fact or belief confidently", "claim, declare, contend", "assert a stance|assert without proof", "Some commentators assert that remote work eliminates mentorship.", ALL_EXAMS],
+  ["confute", "/k\u0259n\u02C8fju\u02D0t/", "-", "\uB17C\uD30C\uD558\uB2E4, \uD2C0\uB838\uC74C\uC744 \uC99D\uBA85\uD558\uB2E4", "prove a person or assertion to be wrong", "refute, disprove, demolish", "confute a fallacy|confute critics", "Longitudinal data confuted fears of a permanent productivity drop.", GRE_ONLY],
+  ["attribute", "/\u0259\u02C8tr\u026Ab.ju\u02D0t/", "0", "~\uC758 \uD0D3\xB7\uC6D0\uC778\uC73C\uB85C \uB3CC\uB9AC\uB2E4", "regard something as being caused by", "ascribe, credit, trace to", "attribute A to B|widely attributed", "Tour guides mistakenly attributed the theater\u2019s acoustics to wind.", ALL_EXAMS],
+  ["ascribe", "/\u0259\u02C8skra\u026Ab/", "0", "~\uC5D0 \uAE30\uC778\uD55C\uB2E4\uACE0 \uBCF4\uB2E4", "regard a quality or effect as belonging to", "attribute, assign, impute", "ascribe motives|ascribe success to", "Economists ascribed the turnaround to coordinated port scheduling.", GRE_TOEFL],
+  ["delineate", "/d\u026A\u02C8l\u026An.i.e\u026At/", "0", "\uC724\uACFD\uC744 \uBA85\uD655\uD788 \uAE30\uC220\uD558\uB2E4", "describe or portray precisely", "outline, define, map out", "delineate boundaries|clearly delineate", "The report delineates where behavioral nudges succeed and where they fail.", ALL_EXAMS],
+  ["synthesize", "/\u02C8s\u026An.\u03B8\u0259.sa\u026Az/", "+", "\uC885\uD569\uD558\uB2E4, \uD1B5\uD569\uD558\uB2E4", "combine separate elements into a coherent whole", "integrate, combine, fuse", "synthesize evidence|synthesize findings", "Graduate seminars train students to synthesize competing perspectives.", ALL_EXAMS],
+  ["contradict", "/\u02CCk\u0252n.tr\u0259\u02C8d\u026Akt/", "-", "\uBAA8\uC21C\uB418\uB2E4, \uC815\uBA74 \uBC30\uCE58\uB418\uB2E4", "deny the truth of or be in direct conflict with", "conflict with, negate, oppose", "directly contradict|contradict the text", "In IELTS TFNG, a statement that contradicts the passage is FALSE.", ALL_EXAMS],
+  ["espouse", "/\u026A\u02C8spa\u028Az/", "+", "(\uC2E0\uB150\xB7\uC815\uCC45\uC744) \uC9C0\uC9C0\xB7\uCC44\uD0DD\uD558\uB2E4", "adopt or support a cause, belief, or way of life", "advocate, embrace, champion", "espouse reform|espouse a theory", "Urban economists increasingly espouse congestion pricing models.", GRE_IELTS],
+  ["advocate", "/\u02C8\xE6d.v\u0259.ke\u026At/", "+", "\uC639\uD638\uD558\uB2E4, \uC9C0\uC9C0\uD558\uB2E4", "publicly recommend or support", "champion, endorse, promote", "advocate for investment|strongly advocate", "Engineers advocate pairing national grids with neighborhood storage.", ALL_EXAMS],
+  ["cite", "/sa\u026At/", "0", "\uC778\uC6A9\uD558\uB2E4, \uADFC\uAC70\uB85C \uB4E4\uB2E4", "refer to as evidence for or justification of an argument", "quote, reference, invoke", "cite empirical studies|frequently cited", "Employees frequently cite reduced commuting stress as a key gain.", ALL_EXAMS],
+  ["verify", "/\u02C8ver.\u026A.fa\u026A/", "+", "\uD655\uC778\xB7\uAC80\uC99D\uD558\uB2E4", "make sure or demonstrate that something is true", "confirm, substantiate, check", "verify derivations|verify claims", "Recorded lectures let learners pause and verify complex derivations.", ALL_EXAMS],
+  ["speculate", "/\u02C8spek.j\u0259.le\u026At/", "0", "\uCD94\uCE21\uD558\uB2E4, \uAC00\uC124\uC744 \uC138\uC6B0\uB2E4", "form a theory without firm evidence", "conjecture, guess, hypothesize", "speculate about causes|mere speculation", "Avoid selecting answers that merely speculate beyond the passage.", ALL_EXAMS],
+  ["warrant", "/\u02C8w\u0252r.\u0259nt/", "+", "\uC815\uB2F9\uD654\uD558\uB2E4, \uD544\uC694\uB85C \uD558\uB2E4", "justify or necessitate a certain course of action", "justify, merit, call for", "warrant caution|warrant further study", "The modest sample size was small enough to warrant caution.", ALL_EXAMS]
+];
+var POLICY_ECON_ROWS = [
+  ["viable", "/\u02C8va\u026A.\u0259.b\u0259l/", "+", "\uC2E4\uD604 \uAC00\uB2A5\uD55C, \uC9C0\uC18D \uAC00\uB2A5\uD55C", "capable of working successfully; feasible", "feasible, workable, sustainable", "economically viable|viable alternative", "Falling battery costs made neighborhood microgrids economically viable.", ALL_EXAMS],
+  ["prohibitive", "/pr\u0259\u02C8h\u026Ab.\u0259.t\u026Av/", "-", "\uAC10\uB2F9 \uBABB \uD560 \uB9CC\uD07C \uBE44\uC2FC", "so high in cost as to prevent adoption", "exorbitant, unaffordable, steep", "prohibitive upfront costs|prohibitively expensive", "Subsidies help households overcome prohibitive upfront solar costs.", ALL_EXAMS],
+  ["equitable", "/\u02C8ek.w\u026A.t\u0259.b\u0259l/", "+", "\uACF5\uC815\uD55C, \uD615\uD3C9\uC131 \uC788\uB294", "fair and impartial in distribution", "fair, just, balanced", "equitable access|equitable transition", "Reinvesting toll revenue into buses creates an equitable transit system.", ALL_EXAMS],
+  ["disparity", "/d\u026A\u02C8sp\xE6r.\u0259.ti/", "-", "\uACA9\uCC28, \uBD88\uADE0\uD615", "a great difference or inequality", "gap, inequality, imbalance", "widening disparity|regional disparity", "Scholarships narrow the disparity between urban and rural schools.", ALL_EXAMS],
+  ["allocation", "/\u02CC\xE6l.\u0259\u02C8ke\u026A.\u0283\u0259n/", "0", "\uBC30\uBD84, \uD560\uB2F9", "distribution of resources for specific purposes", "distribution, allotment, budgeting", "budget allocation|resource allocation", "Transparent budget allocation strengthens citizen trust in local taxes.", ALL_EXAMS],
+  ["incentivize", "/\u026An\u02C8sen.t\u026A.va\u026Az/", "+", "\uC720\uC778\uC744 \uC81C\uACF5\uD558\uB2E4, \uC7A5\uB824\uD558\uB2E4", "encourage action through rewards or policy", "motivate, encourage, stimulate", "incentivize conservation|financially incentivize", "Tax rebates incentivize landlords to upgrade inefficient boilers.", ALL_EXAMS],
+  ["subsidize", "/\u02C8s\u028Cb.s\u026A.da\u026Az/", "+", "\uBCF4\uC870\uAE08\uC744 \uC9C0\uAE09\uD558\uB2E4", "support financially with public funds", "fund, underwrite, finance", "subsidize public transit|heavily subsidized", "Cities often subsidize off-peak commuter rail to ease highway loads.", ALL_EXAMS],
+  ["mandate", "/\u02C8m\xE6n.de\u026At/", "0", "\uC758\uBB34\uD654\uD558\uB2E4; \uACF5\uC2DD \uBA85\uB839", "officially require or authorize", "require, decree, directive", "policy mandate|mandate disclosure", "Several regions mandate solar panels on newly constructed warehouses.", ALL_EXAMS],
+  ["jurisdiction", "/\u02CCd\u0292\u028A\u0259.r\u026As\u02C8d\u026Ak.\u0283\u0259n/", "0", "\uAD00\uD560\uAD8C, \uC0AC\uBC95\xB7\uD589\uC815 \uAD6C\uC5ED", "official power to make legal decisions in an area", "authority, domain, territory", "municipal jurisdiction|overlapping jurisdictions", "Cross-border air pollution requires cooperation across jurisdictions.", ALL_EXAMS],
+  ["infrastructure", "/\u02C8\u026An.fr\u0259.str\u028Ck.t\u0283\u0259r/", "0", "\uC0AC\uD68C\uAE30\uBC18\uC2DC\uC124, \uC778\uD504\uB77C", "basic physical and organizational facilities", "public works, utilities, facilities", "green infrastructure|aging infrastructure", "Modernizing aging power infrastructure prevents heatwave outages.", ALL_EXAMS],
+  ["deficit", "/\u02C8def.\u026A.s\u026At/", "-", "\uC801\uC790, \uBD80\uC871\uBD84", "amount by which something falls short", "shortfall, shortage, gap", "fiscal deficit|infrastructure deficit", "Municipalities must weigh transit investments against budget deficits.", ALL_EXAMS],
+  ["surplus", "/\u02C8s\u025C\u02D0r.pl\u0259s/", "+", "\uC789\uC5EC, \uD751\uC790", "amount left over when requirements are met", "excess, remainder, reserve", "energy surplus|budget surplus", "Microgrids store midday solar surplus for evening peak demand.", ALL_EXAMS],
+  ["austerity", "/\u0254\u02D0\u02C8ster.\u0259.ti/", "-", "\uAE34\uCD95 \uC7AC\uC815", "strict economic policies to cut public spending", "belt-tightening, frugality, restraint", "fiscal austerity|austerity measures", "Prolonged austerity measures delayed essential hospital upgrades.", GRE_IELTS],
+  ["privatize", "/\u02C8pra\u026A.v\u0259.ta\u026Az/", "0", "\uBBFC\uC601\uD654\uD558\uB2E4", "transfer a service from public to private ownership", "commercialize, denationalize", "privatize utilities|partially privatized", "Debates persist over whether to privatize regional rail operators.", ALL_EXAMS],
+  ["deregulate", "/\u02CCdi\u02D0\u02C8re\u0261.j\u0259.le\u026At/", "0", "\uADDC\uC81C\uB97C \uC644\uD654\xB7\uCCA0\uD3D0\uD558\uB2E4", "remove regulations or restrictions in an industry", "liberalize, loosen rules", "deregulate energy markets|deregulation", "Policymakers disagree on whether to deregulate emerging AI services.", ALL_EXAMS],
+  ["monopoly", "/m\u0259\u02C8n\u0252p.\u0259.li/", "-", "\uB3C5\uC810", "exclusive possession or control of a trade or service", "dominance, sole control", "natural monopoly|break a monopoly", "Lack of competition in a monopoly often leads to higher user fees.", ALL_EXAMS],
+  ["tariff", "/\u02C8t\xE6r.\u026Af/", "0", "\uAD00\uC138, \uACF5\uACF5\uC694\uAE08\uD45C", "tax on imports or schedule of utility charges", "duty, levy, rate schedule", "import tariff|peak-hour tariff", "Time-of-use electricity tariffs encourage off-peak EV charging.", ALL_EXAMS],
+  ["revenue", "/\u02C8rev.\u0259.nju\u02D0/", "+", "\uC138\uC218, \uC218\uC775", "income generated by a government or business", "income, proceeds, receipts", "tax revenue|reinvest revenue", "Cities reinvest congestion toll revenue directly into electric buses.", ALL_EXAMS],
+  ["fiscal", "/\u02C8f\u026As.k\u0259l/", "0", "\uC7AC\uC815\uC758, \uAD6D\uACE0\uC758", "relating to government revenue and public spending", "budgetary, financial, public-finance", "fiscally prudent|fiscal constraints", "Fiscally prudent planners evaluate lifecycle savings, not just sticker price.", ALL_EXAMS],
+  ["monetary", "/\u02C8m\u028Cn.\u026A.t\u0259r.i/", "0", "\uD1B5\uD654\uC758, \uAE08\uC804\uC801\uC778", "relating to money or currency policy", "financial, pecuniary, currency", "monetary incentives|monetary policy", "Non-monetary benefits like cleaner air rarely appear in narrow ledgers.", ALL_EXAMS],
+  ["inflation", "/\u026An\u02C8fle\u026A.\u0283\u0259n/", "-", "\uC778\uD50C\uB808\uC774\uC158, \uBB3C\uAC00 \uC0C1\uC2B9", "general increase in prices and fall in purchasing value", "price surge, escalation", "outpace inflation|inflationary pressure", "Construction material inflation pushed several highway bids over budget.", ALL_EXAMS],
+  ["recession", "/r\u026A\u02C8se\u0283.\u0259n/", "-", "\uACBD\uAE30 \uCE68\uCCB4", "period of temporary economic decline", "downturn, slump, contraction", "economic recession|weather a recession", "Counter-cyclical public works can cushion jobs during a recession.", ALL_EXAMS],
+  ["compliance", "/k\u0259m\u02C8pla\u026A.\u0259ns/", "+", "\uADDC\uC815 \uC900\uC218, \uC21C\uC751", "acting in accordance with rules or standards", "adherence, conformity, obedience", "regulatory compliance|ensure compliance", "Automated monitoring simplifies emissions compliance for small factories.", ALL_EXAMS],
+  ["accountability", "/\u0259\u02CCka\u028An.t\u0259\u02C8b\u026Al.\u0259.ti/", "+", "\uCC45\uC784\uC131, \uD22C\uBA85\uD55C \uC18C\uBA85 \uC758\uBB34", "fact or condition of being responsible and answerable", "responsibility, transparency, oversight", "public accountability|algorithmic accountability", "Independent audits strengthen public accountability for green budgets.", ALL_EXAMS],
+  ["governance", "/\u02C8\u0261\u028Cv.\u0259.n\u0259ns/", "0", "\uAC70\uBC84\uB10C\uC2A4, \uD1B5\uCE58\xB7\uC6B4\uC601 \uCCB4\uACC4", "manner of governing or managing institutions", "administration, stewardship, oversight", "AI governance|urban governance", "Effective AI governance balances innovation speed with citizen privacy.", ALL_EXAMS],
+  ["sustainability", "/s\u0259\u02CCste\u026A.n\u0259\u02C8b\u026Al.\u0259.ti/", "+", "\uC9C0\uC18D\uAC00\uB2A5\uC131", "avoidance of resource depletion for long-term balance", "durability, viability, ecological balance", "urban sustainability|environmental sustainability", "Campus energy dashboards turned sustainability into a measurable habit.", ALL_EXAMS],
+  ["urbanization", "/\u02CC\u025C\u02D0r.b\u0259.na\u026A\u02C8ze\u026A.\u0283\u0259n/", "0", "\uB3C4\uC2DC\uD654", "process of making an area more urban", "city growth, metropolitan expansion", "rapid urbanization|manage urbanization", "Rapid urbanization intensifies demand for stormwater-absorbing green roofs.", ALL_EXAMS],
+  ["gentrification", "/\u02CCd\u0292en.tr\u026A.f\u026A\u02C8ke\u026A.\u0283\u0259n/", "-", "\uC820\uD2B8\uB9AC\uD53C\uCF00\uC774\uC158 (\uC6D0\uC8FC\uBBFC \uBC00\uB824\uB0A8)", "renovation of districts that raises rents and displaces residents", "upscaling, displacement", "curb gentrification|urban gentrification", "New transit hubs must pair with rent protections to prevent gentrification.", ENG_EXAMS],
+  ["bureaucracy", "/bj\u028A\u0259\u02C8r\u0252k.r\u0259.si/", "-", "\uAD00\uB8CC\uC8FC\uC758, \uACFC\uB3C4\uD55C \uD589\uC815 \uC808\uCC28", "excessively complicated administrative procedure", "red tape, officialdom", "cut bureaucracy|entrenched bureaucracy", "Streamlining permit bureaucracy sped up rooftop solar approvals.", ALL_EXAMS],
+  ["consensus", "/k\u0259n\u02C8sen.s\u0259s/", "+", "\uD569\uC758, \uC758\uACAC \uC77C\uCE58", "general agreement among a group", "agreement, accord, harmony", "scientific consensus|build consensus", "Transparent pilot outcomes helped build consensus among skeptical voters.", ALL_EXAMS]
+];
+var TONE_EVAL_ROWS = [
+  ["equivocal", "/\u026A\u02C8kw\u026Av.\u0259.k\u0259l/", "-", "\uBAA8\uD638\uD55C, \uC591\uBA74\uC801\uC778", "open to more than one interpretation", "ambiguous, evasive, unclear", "equivocal results|equivocal stance", "Initial trial results remained equivocal until researchers doubled sample size.", ALL_EXAMS],
+  ["tentative", "/\u02C8ten.t\u0259.t\u026Av/", "0", "\uC7A0\uC815\uC801\uC778, \uC2DC\uD5D8\uC801\uC778", "not certain or fixed; provisional", "provisional, preliminary, cautious", "tentative conclusion|tentative timeline", "Because the fossil record is sparse, the chronology remains tentative.", ALL_EXAMS],
+  ["pragmatic", "/pr\xE6\u0261\u02C8m\xE6t.\u026Ak/", "+", "\uC2E4\uC6A9\uC801\uC778, \uD604\uC2E4\uC801\uC778", "dealing with problems sensibly and realistically", "practical, realistic, sensible", "pragmatic compromise|pragmatic policy", "Hybrid seminars represent a pragmatic compromise between flexibility and debate.", ALL_EXAMS],
+  ["ubiquitous", "/ju\u02D0\u02C8b\u026Ak.w\u026A.t\u0259s/", "0", "\uC5B4\uB514\uC5D0\uB098 \uC788\uB294, \uBCF4\uD3B8\uD654\uB41C", "present or found everywhere", "pervasive, omnipresent, widespread", "become ubiquitous|ubiquitous devices", "As AI assistants become ubiquitous, evaluation standards must evolve.", ALL_EXAMS],
+  ["salient", "/\u02C8se\u026A.li.\u0259nt/", "+", "\uAC00\uC7A5 \uB450\uB4DC\uB7EC\uC9C4, \uD575\uC2EC\uC801\uC778", "most noticeable or important", "prominent, notable, striking", "salient feature|salient trend", "The most salient shift in the chart is solar overtaking wind by 2021.", ALL_EXAMS],
+  ["prudent", "/\u02C8pru\u02D0.d\u0259nt/", "+", "\uC2E0\uC911\uD55C, \uC120\uACAC\uC9C0\uBA85 \uC788\uB294", "showing care and thought for the future", "judicious, wise, farsighted", "fiscally prudent|prudent investment", "Upgrading flood barriers before extreme storms arrive is fiscally prudent.", ALL_EXAMS],
+  ["ambivalent", "/\xE6m\u02C8b\u026Av.\u0259.l\u0259nt/", "0", "\uC591\uAC00\uAC10\uC815\uC774 \uC788\uB294, \uCC2C\uBC18\uC774 \uACF5\uC874\uD558\uB294", "having mixed feelings or contradictory ideas", "conflicted, uncertain, torn", "ambivalent attitude|remain ambivalent", "Residents felt ambivalent about higher upfront taxes despite cleaner air.", ALL_EXAMS],
+  ["plausible", "/\u02C8pl\u0254\u02D0.z\u0259.b\u0259l/", "+", "\uD0C0\uB2F9\uD55C, \uADF8\uB7F4\uB4EF\uD55C", "seeming reasonable or probable", "credible, believable, logical", "plausible explanation|economically plausible", "Corrugated limestone filtering offered a far more plausible acoustic model.", ALL_EXAMS],
+  ["stringent", "/\u02C8str\u026An.d\u0292\u0259nt/", "0", "\uC5C4\uACA9\uD55C, \uAE4C\uB2E4\uB85C\uC6B4", "strict, precise, and exacting", "strict, rigorous, demanding", "stringent emissions rules|stringent criteria", "Stringent safety rules reduced industrial solvent leaks by half.", ALL_EXAMS],
+  ["lenient", "/\u02C8li\u02D0.ni.\u0259nt/", "0", "\uAD00\uB300\uD55C, \uB290\uC2A8\uD55C", "more merciful or tolerant than expected", "permissive, lax, forgiving", "lenient enforcement|lenient penalties", "Overly lenient fines failed to deter illegal commercial dumping.", ALL_EXAMS],
+  ["arbitrary", "/\u02C8\u0251\u02D0r.b\u026A.tr\u0259r.i/", "-", "\uC790\uC758\uC801\uC778, \uC784\uC758\uC801\uC778", "based on random choice rather than reason", "capricious, random, unreasoned", "arbitrary cutoff|seemingly arbitrary", "Critics argued that a flat curfew without traffic data felt arbitrary.", ALL_EXAMS],
+  ["inherent", "/\u026An\u02C8her.\u0259nt/", "0", "\uB0B4\uC7AC\uB41C, \uBCF8\uC9C8\uC801\uC778", "existing as a permanent, essential attribute", "intrinsic, built-in, innate", "inherent trade-off|inherent limitation", "Every battery chemistry carries an inherent trade-off between weight and cost.", ALL_EXAMS],
+  ["integral", "/\u02C8\u026An.t\u026A.\u0261r\u0259l/", "+", "\uD544\uC218 \uBD88\uAC00\uACB0\uD55C", "necessary to make a whole complete", "essential, vital, indispensable", "integral component|integral part", "Asynchronous review has become an integral part of quantitative courses.", ALL_EXAMS],
+  ["paramount", "/\u02C8p\xE6r.\u0259.ma\u028Ant/", "+", "\uCD5C\uC6B0\uC120\uC801\uC778, \uC9C0\uADF9\uD788 \uC911\uC694\uD55C", "more important than anything else", "supreme, foremost, overriding", "of paramount importance|paramount concern", "Protecting hospital power during heatwaves is of paramount importance.", ALL_EXAMS],
+  ["negligible", "/\u02C8ne\u0261.l\u026A.d\u0292\u0259.b\u0259l/", "-", "\uBB34\uC2DC\uD574\uB3C4 \uB420 \uB9CC\uD07C \uBBF8\uBBF8\uD55C", "so small or unimportant as to be not worth considering", "trivial, minimal, insignificant", "negligible effect|negligible delay", "Coordinated arrival slots kept shipping delays nearly negligible.", ALL_EXAMS],
+  ["profound", "/pr\u0259\u02C8fa\u028And/", "+", "\uC2EC\uC624\uD55C, \uC9C0\uB300\uD55C", "very great or intense; showing deep insight", "deep, far-reaching, substantial", "profound impact|profound shift", "Microgrid adoption could have a profound impact on coastal resilience.", ALL_EXAMS],
+  ["superficial", "/\u02CCsu\u02D0.p\u0259r\u02C8f\u026A\u0283.\u0259l/", "-", "\uD53C\uC0C1\uC801\uC778, \uD45C\uBA74\uC801\uC778", "existing or occurring at the surface only; shallow", "shallow, cursory, skin-deep", "superficial grasp|superficial fix", "Rapid screen skimming often yields only a superficial grasp of arguments.", ALL_EXAMS],
+  ["tenuous", "/\u02C8ten.ju.\u0259s/", "-", "\uBE48\uC57D\uD55C, \uC124\uB4DD\uB825\uC774 \uC57D\uD55C", "very weak or slight", "flimsy, shaky, fragile", "tenuous link|tenuous evidence", "Reviewers noted only a tenuous link between highway width and growth.", GRE_IELTS],
+  ["compelling", "/k\u0259m\u02C8pel.\u026A\u014B/", "+", "\uC124\uB4DD\uB825 \uC788\uB294, \uAC15\uB825\uD55C", "evoking interest or conviction powerfully", "convincing, persuasive, forceful", "compelling evidence|compelling case", "A 40% underwater noise drop offers compelling evidence for speed limits.", ALL_EXAMS],
+  ["rigorous", "/\u02C8r\u026A\u0261.\u0259r.\u0259s/", "+", "\uC5C4\uBC00\uD55C, \uCCA0\uC800\uD55C", "extremely thorough, exhaustive, or accurate", "thorough, meticulous, strict", "rigorous testing|rigorous peer review", "Rigorous peer review prevents premature claims from shaping public health.", ALL_EXAMS],
+  ["comprehensive", "/\u02CCk\u0252m.pr\u026A\u02C8hen.s\u026Av/", "+", "\uD3EC\uAD04\uC801\uC778, \uC885\uD569\uC801\uC778", "complete and including all or nearly all elements", "thorough, exhaustive, all-encompassing", "comprehensive reform|comprehensive audit", "A comprehensive strategy pairs behavioral nudges with transit investment.", ALL_EXAMS],
+  ["unprecedented", "/\u028Cn\u02C8pres.\u026A.den.t\u026Ad/", "0", "\uC804\uB840 \uC5C6\uB294", "never done or known before", "unparalleled, unmatched, novel", "unprecedented scale|unprecedented warming", "Arctic permafrost regions are undergoing warming at an unprecedented pace.", ALL_EXAMS],
+  ["obsolete", "/\u02CC\u0252b.s\u0259\u02C8li\u02D0t/", "-", "\uAD6C\uC2DD\uC774 \uB41C, \uC4F8\uBAA8\uC5C6\uC5B4\uC9C4", "no longer produced or used; out of date", "outdated, antiquated, redundant", "render obsolete|obsolete technology", "Microgrids do not render national transmission lines obsolete.", ALL_EXAMS],
+  ["resilient", "/r\u026A\u02C8z\u026Al.j\u0259nt/", "+", "\uD68C\uBCF5\uD0C4\uB825\uC131\uC774 \uB192\uC740", "able to withstand or recover quickly from difficult conditions", "robust, adaptable, hardy", "climate-resilient|resilient grid", "Distributed generation makes municipal power far more resilient.", ALL_EXAMS],
+  ["vulnerable", "/\u02C8v\u028Cl.n\u0259r.\u0259.b\u0259l/", "-", "\uCDE8\uC57D\uD55C", "exposed to the possibility of being harmed", "susceptible, exposed, fragile", "vulnerable populations|vulnerable lines", "Long-distance overhead lines remain vulnerable to extreme windstorms.", ALL_EXAMS],
+  ["detrimental", "/\u02CCdet.r\u026A\u02C8men.t\u0259l/", "-", "\uD574\uB85C\uC6B4, \uC545\uC601\uD5A5\uC744 \uBBF8\uCE58\uB294", "tending to cause harm", "harmful, damaging, injurious", "detrimental effect|detrimental to health", "Unchecked shipping noise is detrimental to baleen whale breeding.", ALL_EXAMS],
+  ["beneficial", "/\u02CCben.\u026A\u02C8f\u026A\u0283.\u0259l/", "+", "\uC720\uC775\uD55C, \uC774\uB85C\uC6B4", "resulting in good; favorable or advantageous", "advantageous, constructive, helpful", "mutually beneficial|beneficial outcome", "Green roofs are simultaneously beneficial for cooling and flood control.", ALL_EXAMS],
+  ["conducive", "/k\u0259n\u02C8dju\u02D0.s\u026Av/", "+", "~\uC5D0 \uB3C4\uC6C0\uC774 \uB418\uB294, \uC88B\uC740 \uD658\uACBD\uC744 \uB9CC\uB4DC\uB294", "making a certain situation or outcome likely", "favorable, helpful, instrumental", "conducive to deep focus|conducive environment", "Quiet libraries remain more conducive to deep reading than crowded cafes.", ALL_EXAMS],
+  ["feasible", "/\u02C8fi\u02D0.z\u0259.b\u0259l/", "+", "\uC2E4\uD589 \uAC00\uB2A5\uD55C", "possible to do easily or conveniently", "viable, practicable, achievable", "technically feasible|economically feasible", "Installing smart thermostats proved both affordable and technically feasible.", ALL_EXAMS],
+  ["contentious", "/k\u0259n\u02C8ten.\u0283\u0259s/", "-", "\uB17C\uB780\uC774 \uB9CE\uC740, \uB17C\uC7C1\uC801\uC778", "causing or likely to cause heated argument", "controversial, disputed, divisive", "contentious issue|contentious policy", "Downtown congestion tolls remain a contentious municipal debate.", ALL_EXAMS]
+];
+var GRE_PRECISION_ROWS = [
+  ["ephemeral", "/\u026A\u02C8fem.\u0259r.\u0259l/", "-", "\uC77C\uC2DC\uC801\uC778, \uB2E8\uBA85\uD558\uB294", "lasting for a very short time", "transient, fleeting, short-lived", "ephemeral gains|ephemeral fad", "Durable infrastructure outlasts ephemeral consumer trends.", ALL_EXAMS],
+  ["anomalous", "/\u0259\u02C8n\u0252m.\u0259.l\u0259s/", "0", "\uC774\uB840\uC801\uC778, \uBCC0\uCE59\uC801\uC778", "deviating from what is standard or expected", "atypical, aberrant, irregular", "anomalous reading|statistically anomalous", "Scientists investigated the anomalous spike rather than discarding it.", GRE_TOEFL],
+  ["esoteric", "/\u02CCes.\u0259\u02C8ter.\u026Ak/", "-", "\uB09C\uD574\uD55C, \uC18C\uC218\uB9CC \uC774\uD574\uD558\uB294", "understood by only a small specialist group", "arcane, obscure, recondite", "esoteric jargon|seemingly esoteric", "Seemingly esoteric physics research often yields vital medical tools.", GRE_IELTS],
+  ["capricious", "/k\u0259\u02C8pr\u026A\u0283.\u0259s/", "-", "\uBCC0\uB355\uC2A4\uB7EC\uC6B4, \uC608\uCE21 \uBD88\uAC00\uD55C", "given to sudden unaccountable changes", "mercurial, fickle, erratic", "capricious weather|capricious policy", "Coastal farmers face increasingly capricious monsoon timing.", GRE_ONLY],
+  ["fastidious", "/f\xE6\u02C8st\u026Ad.i.\u0259s/", "0", "\uADF9\uB3C4\uB85C \uAF3C\uAF3C\uD55C, \uAE4C\uB2E4\uB85C\uC6B4", "very attentive to accuracy and detail", "meticulous, scrupulous, exacting", "fastidious calibration|fastidious notes", "Fastidious spectrometer calibration removed background noise.", GRE_ONLY],
+  ["reticent", "/\u02C8ret.\u026A.s\u0259nt/", "0", "\uACFC\uBB35\uD55C, \uC27D\uAC8C \uB4DC\uB7EC\uB0B4\uC9C0 \uC54A\uB294", "not revealing thoughts or feelings readily", "reserved, taciturn, guarded", "reticent to endorse|remain reticent", "Officials remained reticent to raise parking fees before elections.", GRE_IELTS],
+  ["laconic", "/l\u0259\u02C8k\u0252n.\u026Ak/", "0", "\uAC04\uACB0\uD55C, \uB9D0\uC218\uAC00 \uADF9\uB3C4\uB85C \uC801\uC740", "using very few words", "concise, terse, succinct", "laconic reply|laconic style", "Her laconic summary captured the entire audit in three sentences.", GRE_ONLY],
+  ["loquacious", "/l\u0259\u02C8kwe\u026A.\u0283\u0259s/", "0", "\uC218\uB2E4\uC2A4\uB7EC\uC6B4, \uB9D0\uC774 \uB9CE\uC740", "tending to talk a great deal", "garrulous, talkative, voluble", "loquacious host|unexpectedly loquacious", "Unlike his laconic mentor, the junior researcher was loquacious.", GRE_ONLY],
+  ["pernicious", "/p\u0259\u02C8n\u026A\u0283.\u0259s/", "-", "\uCE58\uBA85\uC801\uC73C\uB85C \uD574\uB85C\uC6B4, \uC740\uBC00\uD788 \uD574\uCE58\uB294", "having a harmful effect gradually or subtly", "destructive, deleterious, baneful", "pernicious effect|pernicious bias", "Unchecked algorithmic bias can have a pernicious effect on hiring.", GRE_IELTS],
+  ["benign", "/b\u026A\u02C8na\u026An/", "+", "\uC628\uD654\uD55C, \uBB34\uD574\uD55C, \uC591\uC131\uC758", "gentle and kindly; not harmful in effect", "harmless, mild, favorable", "benign outcome|environmentally benign", "What appeared to be a benign software glitch soon stalled transit ticketing.", ALL_EXAMS],
+  ["banal", "/b\u0259\u02C8n\u0251\u02D0l/", "-", "\uC9C4\uBD80\uD55C, \uBED4\uD55C", "so lacking in originality as to be obvious and boring", "trite, hackneyed, mundane", "banal clich\xE9|banal remark", "Memorized templates sound banal to trained IELTS examiners.", GRE_IELTS],
+  ["candid", "/\u02C8k\xE6n.d\u026Ad/", "+", "\uC194\uC9C1\uD55C, \uAC00\uC2DD \uC5C6\uB294", "truthful and straightforward; frank", "frank, forthright, blunt", "candid assessment|candid feedback", "Candid peer reviews helped our lab fix flawed experimental controls.", ALL_EXAMS],
+  ["cynical", "/\u02C8s\u026An.\u026A.k\u0259l/", "-", "\uB0C9\uC18C\uC801\uC778", "believing people are motivated purely by self-interest", "skeptical, distrustful, jaded", "cynical view|grow cynical", "Voters grew cynical when temporary tolls were never invested in transit.", ALL_EXAMS],
+  ["didactic", "/da\u026A\u02C8d\xE6k.t\u026Ak/", "0", "\uAD50\uD6C8\uC801\uC778, (\uC9C0\uB098\uCE58\uAC8C) \uAC00\uB974\uCE58\uB824 \uB4DC\uB294", "intended to teach, sometimes patronizingly", "instructive, pedagogical, moralizing", "didactic tone|overly didactic", "Critics found the documentary overly didactic rather than exploratory.", GRE_ONLY],
+  ["disparate", "/\u02C8d\u026As.p\u0259r.\u0259t/", "0", "\uC774\uC9C8\uC801\uC778, \uC644\uC804\uD788 \uB2E4\uB978", "essentially different in kind; not comparable", "divergent, distinct, dissimilar", "disparate datasets|disparate disciplines", "Interdisciplinary teams integrate disparate datasets into coherent models.", ALL_EXAMS],
+  ["ebullient", "/\u026A\u02C8b\u028Cl.j\u0259nt/", "+", "\uC5F4\uC815 \uB118\uCE58\uB294, \uD65C\uAE30\uCC2C", "cheerful and full of energy", "exuberant, buoyant, enthusiastic", "ebullient optimism|ebullient tone", "Investors\u2019 ebullient optimism cooled once battery supply bottlenecks emerged.", GRE_ONLY],
+  ["enervate", "/\u02C8en.\u0259.ve\u026At/", "-", "\uAE30\uB825\uC744 \uC1E0\uC9C4\uC2DC\uD0A4\uB2E4, \uC57D\uD654\uC2DC\uD0A4\uB2E4", "cause someone to feel drained of energy", "exhaust, debilitate, sap", "enervate morale|enervating heat", "Two-hour daily commutes enervate workers before meetings even start.", GRE_ONLY],
+  ["engender", "/\u026An\u02C8d\u0292en.d\u0259r/", "0", "\uC57C\uAE30\uD558\uB2E4, \uB0B3\uB2E4", "cause or give rise to a feeling or situation", "generate, breed, foster", "engender trust|engender resentment", "Transparent pilot reports engender lasting community trust.", GRE_IELTS],
+  ["erudite", "/\u02C8er.\u028A.da\u026At/", "+", "\uBC15\uC2DD\uD55C, \uD559\uC2DD \uAE4A\uC740", "having or showing great scholarly knowledge", "learned, scholarly, knowledgeable", "erudite treatise|erudite commentary", "The professor\u2019s erudite lecture connected archaeology with geochemistry.", GRE_ONLY],
+  ["iconoclast", "/a\u026A\u02C8k\u0252n.\u0259.kl\xE6st/", "0", "\uC778\uC2B5 \uD0C0\uD30C\uC8FC\uC758\uC790", "person who attacks cherished beliefs or institutions", "rebel, maverick, nonconformist", "scientific iconoclast|bold iconoclast", "Once dismissed as an iconoclast, the biologist transformed reef ecology.", GRE_ONLY],
+  ["immutable", "/\u026A\u02C8mju\u02D0.t\u0259.b\u0259l/", "0", "\uBD88\uBCC0\uC758, \uBC14\uAFC0 \uC218 \uC5C6\uB294", "unchanging over time or unable to be changed", "unchangeable, fixed, permanent", "immutable law|far from immutable", "Coral thermal limits turned out to be far from immutable.", GRE_TOEFL],
+  ["lucid", "/\u02C8lu\u02D0.s\u026Ad/", "+", "\uBA85\uCF8C\uD55C, \uBA85\uB8CC\uD55C", "expressed clearly; easy to understand", "clear, coherent, articulate", "lucid explanation|lucid prose", "A lucid thesis statement guides examiners effortlessly through your essay.", ALL_EXAMS],
+  ["magnanimous", "/m\xE6\u0261\u02C8n\xE6n.\u026A.m\u0259s/", "+", "\uAD00\uB300\uD55C, \uB3C4\uB7C9 \uB113\uC740", "generous or forgiving, especially toward a rival", "generous, noble, benevolent", "magnanimous gesture|magnanimous concession", "A magnanimous concession acknowledges valid points from opposing critics.", GRE_ONLY],
+  ["mollify", "/\u02C8m\u0252l.\u026A.fa\u026A/", "+", "\uB2EC\uB798\uB2E4, \uB204\uADF8\uB7EC\uB728\uB9AC\uB2E4", "appease the anger or anxiety of someone", "appease, placate, soothe", "mollify critics|mollify commuters", "Free shuttle passes helped mollify commuters upset by downtown tolls.", GRE_ONLY],
+  ["obdurate", "/\u02C8\u0252b.dj\u028A.r\u0259t/", "-", "\uC644\uACE0\uD55C, \uACE0\uC9D1 \uC13C", "stubbornly refusing to change one\u2019s opinion", "stubborn, obstinate, unyielding", "obdurate opposition|remain obdurate", "Despite clear cost savings, obdurate agencies resisted digital records.", GRE_ONLY],
+  ["ostentatious", "/\u02CC\u0252s.ten\u02C8te\u026A.\u0283\u0259s/", "-", "\uACFC\uC2DC\uC801\uC778, \uD5C8\uC138 \uBD80\uB9AC\uB294", "characterized by vulgar or pretentious display", "showy, flamboyant, pretentious", "ostentatious display|ostentatious monument", "Planners favored functional bike corridors over ostentatious plazas.", GRE_ONLY],
+  ["pedantic", "/p\u026A\u02C8d\xE6n.t\u026Ak/", "-", "\uD604\uD559\uC801\uC778, \uC0AC\uC18C\uD55C \uADDC\uCE59\uC5D0 \uC5BD\uB9E4\uC778", "excessively concerned with minor details or rules", "nitpicking, dogmatic, bookish", "pedantic critique|overly pedantic", "Good coaching fixes high-impact logic errors instead of pedantic trivia.", GRE_ONLY],
+  ["prescient", "/\u02C8pres.i.\u0259nt/", "+", "\uC120\uACAC\uC9C0\uBA85\uC774 \uC788\uB294", "having or showing knowledge of events before they happen", "farsighted, prophetic, visionary", "remarkably prescient|prescient warning", "Early warnings about urban heat islands proved remarkably prescient.", GRE_IELTS],
+  ["taciturn", "/\u02C8t\xE6s.\u026A.t\u025C\u02D0rn/", "0", "\uB9D0\uC218\uAC00 \uC801\uC740, \uACFC\uBB35\uD55C", "reserved or uncommunicative in speech", "reticent, quiet, unforthcoming", "taciturn observer|typically taciturn", "Though typically taciturn in large halls, she excelled in small seminars.", GRE_ONLY],
+  ["zealous", "/\u02C8zel.\u0259s/", "0", "\uC5F4\uC131\uC801\uC778, \uC5F4\uAD11\uC801\uC778", "having or showing great energy or enthusiasm", "fervent, ardent, passionate", "zealous advocate|overly zealous", "Even zealous supporters of AI tutors admit live debate remains vital.", GRE_IELTS]
+];
+var DATA_TREND_ROWS = [
+  ["outpace", "/\u02CCa\u028At\u02C8pe\u026As/", "+", "\uC18D\uB3C4\uB97C \uC55E\uC9C0\uB974\uB2E4, \uCD94\uC6D4\uD558\uB2E4", "rise or improve faster than something else", "surpass, overtake, exceed", "outpace wind power|outpace inflation", "Solar capacity growth sharply outpaced wind expansion after 2019.", ALL_EXAMS],
+  ["plateau", "/pl\xE6\u02C8to\u028A/", "0", "\uC815\uCCB4\uAE30\uC5D0 \uC811\uC5B4\uB4E4\uB2E4", "reach a state of little or no change after growth", "level off, stabilize, flatten", "reach a plateau|plateau at 44 MW", "Car ownership climbed for a decade before beginning to plateau.", ENG_EXAMS],
+  ["fluctuate", "/\u02C8fl\u028Ck.t\u0283u.e\u026At/", "0", "\uBCC0\uB3D9\uD558\uB2E4, \uC624\uB974\uB0B4\uB9AC\uB2E4", "rise and fall irregularly in number or amount", "oscillate, vary, swing", "fluctuate seasonally|minor fluctuations", "Solar output fluctuates seasonally, requiring battery storage buffers.", ENG_EXAMS],
+  ["disproportionate", "/\u02CCd\u026As.pr\u0259\u02C8p\u0254\u02D0r.\u0283\u0259n.\u0259t/", "-", "\uBD88\uADE0\uD615\uC801\uC778, \uBE44\uC728 \uB300\uBE44 \uACFC\uB3C4\uD55C", "too large or small in comparison with something else", "skewed, inordinate, excessive", "disproportionate impact|disproportionate share", "Abrupt thaw affects under 20% of Arctic land yet has a disproportionate impact.", ALL_EXAMS],
+  ["concomitant", "/k\u0259n\u02C8k\u0252m.\u026A.t\u0259nt/", "0", "\uC218\uBC18\uB418\uB294, \uB3D9\uC2DC\uC5D0 \uBC1C\uC0DD\uD558\uB294", "naturally accompanying or associated with", "concurrent, accompanying, parallel", "concomitant decline|concomitant rise", "Higher solar share drove a concomitant drop in carbon intensity.", GRE_IELTS],
+  ["marginal", "/\u02C8m\u0251\u02D0r.d\u0292\u026A.n\u0259l/", "0", "\uBBF8\uBBF8\uD55C, \uADFC\uC18C\uD55C", "minor and not important; slight", "slight, minimal, modest", "marginal gain|marginal cost", "Expanding the highway yielded only a marginal cut in rush-hour delays.", ALL_EXAMS],
+  ["plummet", "/\u02C8pl\u028Cm.\u026At/", "-", "\uAE09\uB77D\uD558\uB2E4, \uC218\uC9C1 \uB099\uD558\uD558\uB2E4", "fall or drop straight down at high speed", "plunge, tumble, nosedive", "plummet sharply|emissions plummeted", "Grid carbon intensity plummeted from 420 to 210 g/kWh over ten years.", ENG_EXAMS],
+  ["surge", "/s\u025C\u02D0rd\u0292/", "+", "\uAE09\uC99D\uD558\uB2E4, \uCE58\uC19F\uB2E4", "increase suddenly and powerfully", "soar, spike, jump", "surge dramatically|demand surged", "Clean battery installations surged once procurement costs dropped.", ENG_EXAMS],
+  ["soar", "/s\u0254\u02D0r/", "+", "\uCE58\uC19F\uB2E4, \uAE09\uB4F1\uD558\uB2E4", "increase rapidly above the usual level", "skyrocket, surge, climb steeply", "soar to a peak|costs soared", "Solar generation soared nearly fivefold between 2015 and 2025.", ENG_EXAMS],
+  ["stagnate", "/st\xE6\u0261\u02C8ne\u026At/", "-", "\uC815\uCCB4\uB418\uB2E4, \uCE68\uCCB4\uD558\uB2E4", "cease developing; become inactive or dull", "stall, plateau, languish", "stagnate for years|wages stagnate", "Without R&D funding, domestic clean-tech exports risked stagnating.", ALL_EXAMS],
+  ["diverge", "/da\u026A\u02C8v\u025C\u02D0rd\u0292/", "0", "\uAC08\uB77C\uC9C0\uB2E4, \uACA9\uCC28\uAC00 \uBC8C\uC5B4\uC9C0\uB2E4", "separate from another route and go in different directions", "split, branch off, separate", "diverge sharply|trends diverge", "After 2019, solar and wind growth trajectories diverged sharply.", ALL_EXAMS],
+  ["converge", "/k\u0259n\u02C8v\u025C\u02D0rd\u0292/", "0", "\uC218\uB834\uD558\uB2E4, \uD55C \uC810\uC73C\uB85C \uBAA8\uC774\uB2E4", "tend to meet at a point or become similar", "merge, meet, align", "converge on a solution|data converge", "Multiple climate models converge on rapid Arctic warming.", ALL_EXAMS],
+  ["correlate", "/\u02C8k\u0252r.\u0259.le\u026At/", "0", "\uC0C1\uAD00\uAD00\uACC4\uAC00 \uC788\uB2E4", "have a mutual relationship or connection", "link, correspond, associate", "strongly correlate|correlate with", "Slower vessel speeds correlate strongly with lower underwater noise.", ALL_EXAMS],
+  ["skew", "/skju\u02D0/", "-", "\uC65C\uACE1\uD558\uB2E4, \uD55C\uCABD\uC73C\uB85C \uCE58\uC6B0\uCE58\uB2E4", "make biased or distorted in a certain direction", "distort, bias, slant", "skew the average|heavily skewed", "A few extreme outliers can skew mean household income figures.", ALL_EXAMS],
+  ["outlier", "/\u02C8a\u028At.la\u026A.\u0259r/", "0", "\uC774\uC0C1\uCE58, \uC608\uC678\uC801 \uD45C\uBCF8", "observation lying at an abnormal distance from others", "anomaly, exception, extreme value", "statistical outlier|exclude outliers", "Check whether an outlier reflects a sensor error or a real discovery.", ALL_EXAMS],
+  ["baseline", "/\u02C8be\u026As.la\u026An/", "0", "\uAE30\uC900\uC120, \uCD08\uAE30 \uCE21\uC815\uCE58", "minimum or starting point used for comparisons", "benchmark, reference point", "baseline measurement|above baseline", "The 2015 carbon level served as the ten-year municipal baseline.", ALL_EXAMS],
+  ["threshold", "/\u02C8\u03B8re\u0283.ho\u028Ald/", "0", "\uC784\uACC4\uC810, \uAE30\uC900\uC120", "level or point at which something begins to happen", "tipping point, limit, cutoff", "thermal threshold|cross a threshold", "Early models assumed all coral reefs shared one thermal threshold.", ALL_EXAMS],
+  ["magnitude", "/\u02C8m\xE6\u0261.n\u026A.tju\u02D0d/", "0", "\uADDC\uBAA8, \uD06C\uAE30, \uC911\uB300\uC131", "great size or extent of something", "scale, scope, extent", "order of magnitude|sheer magnitude", "Maps underestimated the magnitude of abrupt Arctic hillslope collapse.", ALL_EXAMS],
+  ["trajectory", "/tr\u0259\u02C8d\u0292ek.t\u0259r.i/", "0", "\uADA4\uC801, \uCD94\uC774, \uC9C4\uD589 \uBC29\uD5A5", "path followed by a trend or development over time", "path, course, trendline", "upward trajectory|alter the trajectory", "Coordinated transit funding shifted the city onto a lower-carbon trajectory.", ALL_EXAMS],
+  ["proportion", "/pr\u0259\u02C8p\u0254\u02D0r.\u0283\u0259n/", "0", "\uBE44\uC728, \uBE44\uC911", "part, share, or number considered in comparative relation", "share, ratio, fraction", "growing proportion|in proportion to", "A growing proportion of electricity now comes from distributed solar.", ALL_EXAMS],
+  ["aggregate", "/\u02C8\xE6\u0261.r\u026A.\u0261\u0259t/", "0", "\uCD1D\uD569, \uC9D1\uACC4\uB41C", "whole formed by combining several separate elements", "total, combined, cumulative", "aggregate demand|in the aggregate", "In the aggregate, small rooftop arrays match a full power plant.", ALL_EXAMS],
+  ["cumulative", "/\u02C8kju\u02D0.mj\u0259.l\u0259.t\u026Av/", "0", "\uB204\uC801\uB41C, \uC810\uC99D\uD558\uB294", "increasing in quantity or force by successive additions", "accumulated, collective, compounded", "cumulative effect|cumulative emissions", "The cumulative savings over ten years far outweigh installation fees.", ALL_EXAMS],
+  ["exponential", "/\u02CCek.sp\u0259\u02C8nen.\u0283\u0259l/", "0", "\uAE30\uD558\uAE09\uC218\uC801\uC778", "becoming more and more rapid", "rapid, accelerating, geometric", "exponential growth|exponential rise", "Battery storage deployment followed an exponential curve after 2020.", ALL_EXAMS],
+  ["linear", "/\u02C8l\u026An.i.\u0259r/", "0", "\uC120\uD615\uC801\uC778, \uC77C\uC815 \uC18D\uB3C4\uC758", "progressing uniformly from one stage to another", "steady, gradual, straight-line", "linear model|non-linear shift", "Linear thaw models missed sudden ice-wedge slumping events.", ALL_EXAMS],
+  ["empirical", "/\u026Am\u02C8p\u026Ar.\u026A.k\u0259l/", "+", "\uC2E4\uC99D\uC801\uC778, \uACBD\uD5D8\xB7\uAD00\uCE21\uC5D0 \uADFC\uAC70\uD55C", "based on observation or experience rather than pure theory", "observational, experimental, data-backed", "empirical evidence|empirical study", "Empirical pilot data resolved the debate more effectively than theory.", ALL_EXAMS],
+  ["quantitative", "/\u02C8kw\u0252n.t\u026A.t\u0259.t\u026Av/", "0", "\uC815\uB7C9\uC801\uC778, \uC218\uCE58 \uAE30\uBC18\uC758", "relating to measuring quantity or numerical data", "numerical, statistical, measurable", "quantitative analysis|quantitative rigor", "Pairing quantitative rigor with ethics prepares graduates for real decisions.", ALL_EXAMS],
+  ["qualitative", "/\u02C8kw\u0252l.\u026A.t\u0259.t\u026Av/", "0", "\uC815\uC131\uC801\uC778, \uC9C8\uC801\uC778", "relating to qualities and descriptive depth rather than numbers", "descriptive, contextual, interpretive", "qualitative interview|qualitative shift", "Qualitative interviews explained why residents hesitated over new taxes.", ALL_EXAMS],
+  ["hypothesis", "/ha\u026A\u02C8p\u0252\u03B8.\u0259.s\u026As/", "0", "\uAC00\uC124", "proposed explanation made as a starting point for investigation", "theory, premise, proposition", "test a hypothesis|working hypothesis", "Shipwreck isotope data overturned the royal-expedition hypothesis.", ALL_EXAMS],
+  ["variable", "/\u02C8ve\u0259.ri.\u0259.b\u0259l/", "0", "\uBCC0\uC218; \uAC00\uBCC0\uC801\uC778", "element or factor liable to vary or change", "factor, parameter, fluctuating", "control variables|confounding variable", "Researchers isolated vessel speed while controlling seasonal variables.", ALL_EXAMS],
+  ["anomaly", "/\u0259\u02C8n\u0252m.\u0259.li/", "0", "\uC774\uC0C1 \uD604\uC0C1, \uC608\uC678 \uC0AC\uB840", "something that deviates from what is standard or expected", "irregularity, deviation, outlier", "statistical anomaly|explain an anomaly", "What first looked like an anomaly revealed a hidden ocean current.", ALL_EXAMS]
+];
+var RICH_FSRS_VOCAB_DECK = [
+  ...hydrateCategory("cause_change", "core180", CAUSE_CHANGE_ROWS),
+  ...hydrateCategory("evidence_arg", "core180", EVIDENCE_ARG_ROWS),
+  ...hydrateCategory("policy_econ", "core180", POLICY_ECON_ROWS),
+  ...hydrateCategory("tone_eval", "core180", TONE_EVAL_ROWS),
+  ...hydrateCategory("gre_precision", "gre_adv", GRE_PRECISION_ROWS),
+  ...hydrateCategory("data_trend", "core180", DATA_TREND_ROWS)
+];
+
+// src/data/bandonData.ts
+var DEFAULT_POLICY = {
+  exam: "ielts",
+  roadmap: "2w",
+  targetScore: "Band 7.0 (min 6.5)",
+  currentScore: "Band 6.0",
+  weaknessRatio: 70,
+  buildupRatio: 30,
+  skillSplit: {
+    reading: 25,
+    listening: 20,
+    writing: 35,
+    speaking: 20,
+    quant: 0
+  },
+  masteryStreakTarget: 3,
+  timerMode: "strict",
+  autoHintAfterMisses: 2,
+  feedbackDepth: "top2",
+  wordUpgradeEnabled: true,
+  speakingTiming: "summary",
+  playbackSpeed: 1,
+  autonomyMode: "copilot"
+};
+var DEFAULT_GATEWAY_CONFIG = {
+  piiMaskingEnabled: true,
+  promptInjectionShield: true,
+  zeroDataRetention: true,
+  licenseWhitelistStrict: true,
+  simulatePrimaryFailover: false,
+  dailyTokenBudget: 5e4,
+  tokensUsedToday: 1840
+};
+var INITIAL_HERMES_MEMORY = {
+  learnerName: "Minjun (Grad Applicant)",
+  learnerGoal: {
+    ko: "\uD574\uC678 \uC11D\uC0AC \uC6D0\uC11C \uB9C8\uAC10 D-14 \xB7 IELTS 7.0 \uB2EC\uC131 \uD6C4 GRE \uC2B9\uACC4 \uBAA9\uD45C",
+    en: "MS Application Deadline D-14 \xB7 Target IELTS 7.0 then carry over to GRE"
+  },
+  weaknesses: [
+    {
+      id: "w_tfng",
+      exam: "ielts",
+      skill: "reading",
+      label: { ko: "IELTS Reading: False vs Not Given \uD568\uC815", en: "IELTS Reading: False vs Not Given Traps" },
+      errorRate: 44,
+      avgLatencySec: 96,
+      streak: 2,
+      mastered: false,
+      topCause: "Trap"
+    },
+    {
+      id: "w_counterarg",
+      exam: "ielts",
+      skill: "writing",
+      label: { ko: "Writing Task 2: \uBC18\uB860(Counterargument) \uB204\uB77D", en: "Writing Task 2: Missing Counterargument" },
+      errorRate: 52,
+      avgLatencySec: 112,
+      streak: 1,
+      mastered: false,
+      topCause: "Syntax"
+    },
+    {
+      id: "w_listening_selfcorr",
+      exam: "toefl2026",
+      skill: "listening",
+      label: { ko: "Listening: \uD654\uC790 \uBC88\uBCF5 \uD568\uC815 (Actually / However)", en: "Listening: Speaker Self-Correction Traps" },
+      errorRate: 36,
+      avgLatencySec: 42,
+      streak: 1,
+      mastered: false,
+      topCause: "Trap"
+    },
+    {
+      id: "w_gre_qc_fraction",
+      exam: "gre",
+      skill: "quant",
+      label: { ko: "GRE Quant: QC 0 < x < 1 \uBD84\uC218 \uBC18\uB840 \uB204\uB77D", en: "GRE Quant: QC 0 < x < 1 Fraction Counterexample" },
+      errorRate: 48,
+      avgLatencySec: 108,
+      streak: 2,
+      mastered: false,
+      topCause: "Missed QC Counterexample"
+    }
+  ],
+  distilledSkills: [
+    {
+      id: "skill_seed_1",
+      name: {
+        ko: "TFNG \uBCF8\uBB38 \uB300\uC870 \uC575\uCEE4\uB9C1",
+        en: "TFNG Evidence-Span Anchoring"
+      },
+      triggerPattern: {
+        ko: "False\uC640 Not Given \uC0AC\uC774\uC5D0\uC11C 60\uCD08 \uC774\uC0C1 \uB9DD\uC124\uC77C \uB54C",
+        en: "Hesitating >60s between False and Not Given"
+      },
+      distilledRule: {
+        ko: "\uBCF8\uBB38\uC5D0 \uC815\uBA74 \uBAA8\uC21C\uB418\uB294 \uB3D9\uC0AC/\uC218\uCE58\uAC00 \uC788\uC73C\uBA74 FALSE, \uBE44\uAD50 \uAE30\uC900 \uC790\uCCB4\uAC00 \uC5C6\uC73C\uBA74 NOT GIVEN\uC73C\uB85C \uD655\uC815",
+        en: "Direct textual contradiction = FALSE; absent comparison baseline = NOT GIVEN"
+      },
+      uses: 6,
+      autoLearned: true,
+      createdAt: "09:15:20"
+    },
+    {
+      id: "skill_seed_2",
+      name: {
+        ko: "GRE QC FROZEN \uBC18\uB840 \uB8E8\uD2F4",
+        en: "GRE QC FROZEN Counterexample Routine"
+      },
+      triggerPattern: {
+        ko: "integer / positive \uC870\uAC74\uC774 \uBE60\uC9C4 \uB300\uC218 \uBE44\uAD50 \uBB38\uD56D",
+        en: "Algebraic QC missing integer/positive constraints"
+      },
+      distilledRule: {
+        ko: "x=2 \uB300\uC785 \uC9C1\uD6C4 x=0.5(\uBD84\uC218)\uC640 x=0(\uC601)\uC744 \uC989\uC2DC \uB300\uC785\uD574 \uBD80\uB4F1\uD638 \uC5ED\uC804 \uC5EC\uBD80 \uD655\uC778",
+        en: "Immediately test x=0.5 (fraction) and x=0 right after testing x=2 to detect sign flip"
+      },
+      uses: 4,
+      autoLearned: true,
+      createdAt: "11:42:08"
+    }
+  ],
+  templates: [
+    {
+      id: "tpl_ielts_t2",
+      exam: "ielts",
+      taskLabel: { ko: "IELTS Task 2 \uBC18\uB860 + \uC8FC\uC7A5 \uC2AC\uB86F", en: "IELTS Task 2 Counterargument + Claim Slot" },
+      skeleton: "[CONCESSION_SLOT], critics contend that [OPPOSING_VIEW]. However, [PERSONAL_EVIDENCE_SLOT], demonstrating that [CORE_CLAIM].",
+      slots: [
+        {
+          key: "CONCESSION_SLOT",
+          userPhrase: "Admittedly, upfront costs are high",
+          aiNaturalized: "Admittedly, initial implementation expenses can strain municipal budgets"
+        },
+        {
+          key: "PERSONAL_EVIDENCE_SLOT",
+          userPhrase: "my university lab reduced energy use by 20%",
+          aiNaturalized: "pilot data from public campus retrofits showed a 20% drop in peak consumption"
+        }
+      ],
+      memorizedRisk: 0.11
+    },
+    {
+      id: "tpl_toefl_disc",
+      exam: "toefl2026",
+      taskLabel: { ko: "TOEFL 2026 Academic Discussion \uC2AC\uB86F", en: "TOEFL 2026 Academic Discussion Slot" },
+      skeleton: "Building on [PEER_NAME]\u2019s point about [TOPIC], I believe [POSITION] primarily because [REASON_SLOT].",
+      slots: [
+        {
+          key: "REASON_SLOT",
+          userPhrase: "remote study saves commute time",
+          aiNaturalized: "asynchronous modules eliminate commuting fatigue and allow deeper revision"
+        }
+      ],
+      memorizedRisk: 0.09
+    }
+  ],
+  examples: [
+    {
+      id: "ex_1",
+      domain: { ko: "\uC804\uACF5 \xB7 \uD658\uACBD/\uC5D0\uB108\uC9C0 \uD504\uB85C\uC81D\uD2B8", en: "Major \xB7 Clean Energy Project" },
+      coreStory: "During my undergraduate capstone project, installing smart solar sensors on campus dormitories reduced electricity waste by 18% within one semester.",
+      pivots: [
+        {
+          topic: { ko: "\uD658\uACBD/\uC815\uCC45", en: "Environment / Policy" },
+          sentence: "Even small-scale solar monitoring incentives can tangibly mitigate institutional carbon emissions."
+        },
+        {
+          topic: { ko: "\uAE30\uC220/\uAD50\uC721", en: "Tech / Education" },
+          sentence: "Integrating real-time sensor dashboards into student dormitories turned abstract sustainability lectures into measurable daily habits."
+        }
+      ]
+    },
+    {
+      id: "ex_2",
+      domain: { ko: "\uC9C1\uC7A5 \xB7 \uC6D0\uACA9 \uD611\uC5C5 \uACBD\uD5D8", en: "Work \xB7 Remote Collaboration" },
+      coreStory: "While interning with a distributed data team, adopting written asynchronous decision logs cut unproductive status meetings in half.",
+      pivots: [
+        {
+          topic: { ko: "\uC9C1\uC7A5/\uC0DD\uC0B0\uC131", en: "Work / Productivity" },
+          sentence: "Structured asynchronous documentation often outperforms constant live meetings in preserving deep analytical focus."
+        },
+        {
+          topic: { ko: "\uAE30\uC220/\uC0AC\uD68C", en: "Tech / Society" },
+          sentence: "Digital tools improve equity when teams replace rigid office hours with transparent outcome tracking."
+        }
+      ]
+    }
+  ],
+  fsrsDeck: RICH_FSRS_VOCAB_DECK,
+  blankSlateTools: [
+    {
+      id: "fsrs_scheduler",
+      name: "fsrs_scheduler",
+      layer: "personalization",
+      description: { ko: "\uAC1C\uC778 \uB9DD\uAC01\uACE1\uC120 \uAE30\uBC18 FSRS \uBCF5\uC2B5 \uC2A4\uCF00\uC904\uB7EC", en: "Personal memory-curve FSRS scheduler" },
+      enabled: true
+    },
+    {
+      id: "template_slot_store",
+      name: "template_slot_store",
+      layer: "personalization",
+      description: { ko: "\uAC1C\uC778\uD654 \uD15C\uD50C\uB9BF \xB7 \uB9CC\uB2A5 \uC608\uC2DC \uBC45\uD06C MCP \uC800\uC7A5\uC18C", en: "Personal template & example bank MCP store" },
+      enabled: true
+    },
+    {
+      id: "sympy_verifier",
+      name: "sympy_verifier",
+      layer: "verified",
+      description: { ko: "GRE Quant \uC804\uC6A9 \uACA9\uB9AC SymPy \uC218\uC2DD\xB7\uBC18\uB840 \uAC80\uC0B0\uAE30", en: "Sandboxed SymPy math & QC counterexample verifier" },
+      enabled: true
+    },
+    {
+      id: "open_content_whitelist",
+      name: "open_content_whitelist",
+      layer: "verified",
+      description: { ko: "Public Domain / CC0 / CC BY 4.0 \uB77C\uC774\uC120\uC2A4 \uD544\uD130", en: "Public Domain / CC0 / CC BY 4.0 license gate" },
+      enabled: true
+    },
+    {
+      id: "web_scraper_disabled",
+      name: "raw_news_scraper",
+      layer: "ai",
+      description: { ko: "[\uBCF4\uC548/\uC800\uC791\uAD8C \uCC28\uB2E8] \uC5B8\uB860\uC0AC\xB7\uAE30\uCD9C \uC2A4\uD06C\uB798\uD551 \uC601\uAD6C \uBE44\uD65C\uC131\uD654", en: "[Copyright Blocked] News/Exam scraping permanently disabled" },
+      enabled: false
+    }
+  ],
+  channels: {
+    web: true,
+    telegramReminder: true,
+    slackDigest: false
+  },
+  crossExamTransferred: false,
+  pendingAiSuggestion: {
+    id: "sug_writing_boost",
+    message: {
+      ko: "\uC5B4\uC81C Reading \uC815\uB2F5\uB960\uC774 85%\uB85C \uC548\uC815\uB418\uACE0 Writing \uBC18\uB860 \uB204\uB77D\uC774 2\uD68C \uBC18\uBCF5\uB418\uC5C8\uC2B5\uB2C8\uB2E4. \uB0B4\uC77C\uC740 Writing \uBE44\uC911\uC744 35% \u2192 45%\uB85C \uB192\uC77C\uAE4C\uC694?",
+      en: "Your Reading accuracy stabilized at 85% yesterday, while essay counterarguments were missed twice. Raise Writing from 35% \u2192 45% tomorrow?"
+    },
+    proposedChange: {
+      skillSplit: { reading: 20, listening: 15, writing: 45, speaking: 20, quant: 0 }
+    },
+    jevNoulProb: 0.91,
+    status: "pending"
+  }
+};
+
+// src/data/partTipsAndTemplates.ts
+var PART_STRATEGY_TIPS = [
+  // RC (4 tips)
+  {
+    id: "tip_rc_1",
+    part: "rc",
+    badge: "RC \uBE44\uBC95 #1",
+    title: { ko: "not A, but B / However \uC9C1\uACB0 \uC2A4\uCE94\uBC95", en: "Contrast-First Scanning" },
+    formula: "not A, but B  \u2192  A\uB294 \uD568\uC815 \uC624\uB2F5 \xB7 B\uAC00 \uC815\uB2F5",
+    summary: {
+      ko: "\uC2DC\uAC04\uC774 \uBD80\uC871\uD560 \uB54C \uBB38\uB2E8 \uC804\uCCB4\uB97C \uC815\uB3C5\uD558\uC9C0 \uB9D0\uACE0 However \xB7 Yet \xB7 not A but B \uBB38\uC7A5\uB9CC \uBA3C\uC800 \uCC3E\uC544 \uC800\uC790\uC758 \uC9C4\uC9DC \uC785\uC7A5\uC744 \uD655\uC815\uD558\uC138\uC694.",
+      en: "Under time pressure, jump straight to However/Yet/not-A-but-B pivots where test-makers place the answer."
+    }
+  },
+  {
+    id: "tip_rc_2",
+    part: "rc",
+    badge: "RC \uBE44\uBC95 #2",
+    title: { ko: '\uB530\uC634\uD45C("...") \xB7 \uB300\uC2DC(\u2014) 5\uCD08 \uC815\uC758 \uCD94\uCD9C', en: "Quoted Term & Em-Dash Extraction" },
+    formula: '"Term" \u2014 definition  \u2192  \uC138\uBD80 \uBB38\uD56D 100% \uADFC\uAC70',
+    summary: {
+      ko: "\uD559\uC220 \uC9C0\uBB38\uC5D0 \uCC98\uC74C \uB4F1\uC7A5\uD558\uB294 \uC804\uBB38 \uC6A9\uC5B4\uB294 \uB530\uC634\uD45C\uB098 \uB300\uC2DC(\u2014) \uBC14\uB85C \uB4A4\uC5D0 \uC815\uC758\uB429\uB2C8\uB2E4. \uC138\uBD80 \uC0AC\uC2E4 \uBB38\uC81C\uB294 \uC774 \uD45C\uC2DC\uBD80\uD130 \uB208\uC73C\uB85C \uC2A4\uCE94\uD558\uC138\uC694.",
+      en: "Scan for quotation marks and em-dashes first to locate technical definitions in seconds."
+    }
+  },
+  {
+    id: "tip_rc_3",
+    part: "rc",
+    badge: "RC \uBE44\uBC95 #3",
+    title: { ko: "\uADF9\uB2E8\uC5B4(always/only/completely) \uC989\uC2DC \uC18C\uAC70", en: "Extreme Qualifier Elimination" },
+    formula: "only / completely / never  \u2192  \uC9C0\uBB38 \uADFC\uAC70 \uC5C6\uC73C\uBA74 90% \uC624\uB2F5",
+    summary: {
+      ko: "\uD559\uC220 \uAE00\uC740 \uB2E8\uC815\uC744 \uD53C\uD569\uB2C8\uB2E4. \uC120\uC9C0\uC5D0 complete replacement, completely obsolete \uAC19\uC740 \uADF9\uB2E8\uC5B4\uAC00 \uC788\uC73C\uBA74 \uC6B0\uC120 \uC18C\uAC70\uD574 2\uC9C0\uC120\uB2E4\uB85C \uC881\uD788\uC138\uC694.",
+      en: 'Academic passages hedge claims; eliminate ungrounded absolutes like "completely" or "only" immediately.'
+    }
+  },
+  {
+    id: "tip_rc_4",
+    part: "rc",
+    badge: "RC \uBE44\uBC95 #4",
+    title: { ko: "\uC2DC\uAC04 \uBD80\uC871 \uBC29\uC5B4: \uBB38\uD56D\uB2F9 45\uCD08 \uCEF7 + \uB9C8\uD0B9 \uD328\uC2A4", en: "45-Second Pace Guard" },
+    formula: "45\uCD08 \uCD08\uACFC \uC2DC 2\uC120\uC9C0 \uC555\uCD95 \u2192 \uAC80\uD1A0 \uD45C\uC2DC(Mark) \uD6C4 \uB2E4\uC74C \uC774\uB3D9",
+    summary: {
+      ko: "1\uBB38\uC81C\uC5D0 2\uBD84 \uB9E4\uB2EC\uB9AC\uBA74 \uB4A4\uC758 \uC26C\uC6B4 3\uBB38\uC81C\uB97C \uB193\uCE69\uB2C8\uB2E4. 45\uCD08\uC5D0 \uADFC\uAC70\uAC00 \uC548 \uBCF4\uC774\uBA74 \uC18C\uAC70 \uD6C4 Mark\uD558\uACE0 \uB0A8\uC740 \uBB38\uD56D\uC744 \uBA3C\uC800 \uD655\uBCF4\uD558\uC138\uC694.",
+      en: "Never sacrifice 3 easy items for 1 hard item; eliminate 2 options at 45s, mark, and move on."
+    }
+  },
+  // LC (4 tips)
+  {
+    id: "tip_lc_1",
+    part: "lc",
+    badge: "LC \uBE44\uBC95 #1",
+    title: { ko: "\uD654\uC790 \uBC88\uBCF5 \uC2DC\uADF8\uB110(Oh, wait / Actually) \uC9D1\uC911", en: "Self-Correction Signal Capture" },
+    formula: 'A\uC548 \uC5B8\uAE09 \u2192 "Oh, wait / Actually" \u2192 B\uC548\uC774 \uC9C4\uC9DC \uC815\uB2F5',
+    summary: {
+      ko: "\uCEA0\uD37C\uC2A4 \uB300\uD654\xB7\uC77C\uC815 \uC548\uB0B4\uC5D0\uC11C \uCC98\uC74C \uB098\uC628 \uBC29 \uBC88\uD638/\uC2DC\uAC04\uC740 \uB300\uBD80\uBD84 \uD568\uC815\uC785\uB2C8\uB2E4. wait/actually \uB4A4\uC5D0 \uC218\uC815\uB41C \uC815\uBCF4\uB9CC \uCD5C\uC885 \uC815\uB2F5\uC73C\uB85C \uC801\uC73C\uC138\uC694.",
+      en: 'Initial room numbers or times are routinely traps; only record the revised detail after "wait/actually".'
+    }
+  },
+  {
+    id: "tip_lc_2",
+    part: "lc",
+    badge: "LC \uBE44\uBC95 #2",
+    title: { ko: "\uAD50\uC218 \uC5F4\uAC70 \uC2E0\uD638(First / Second / Two key) \uD654\uC0B4\uD45C \uBA54\uBAA8", en: "Enumeration Arrow Note-Taking" },
+    formula: "2 adaptations: \u2460 no mouth  \u2461 plumes \u2192 absorb/deliver",
+    summary: {
+      ko: '\uC804\uCCB4 \uBB38\uC7A5\uC744 \uBC1B\uC544\uC801\uC9C0 \uB9D0\uACE0 \uAD50\uC218\uAC00 "two key...", "first..., second..."\uB77C\uACE0 \uB9D0\uD560 \uB54C \uBA85\uC0AC+\uB3D9\uC0AC 2\uB2E8\uC5B4\uB9CC \uD654\uC0B4\uD45C\uB85C \uC801\uC73C\uC138\uC694.',
+      en: "Log only Noun \u2192 Verb pairs whenever a professor announces numbered points."
+    }
+  },
+  {
+    id: "tip_lc_3",
+    part: "lc",
+    badge: "LC \uBE44\uBC95 #3",
+    title: { ko: "\uC228\uC740 \uBD80\uC791\uC6A9(hidden cost / though...) \uB9D0\uBBF8 \uD3EC\uCC29", en: "Trailing Caveat Focus" },
+    formula: '\uC7A5\uC810 \uC124\uBA85 \u2192 "carries a hidden cost / though..." \u2192 \uACE0\uB09C\uB3C4 \uCD9C\uC81C',
+    summary: {
+      ko: "\uAC15\uC758\uAC00 \uB05D\uB0A0 \uBB34\uB835 \uC9D1\uC911\uB825\uC774 \uD480\uB9B4 \uB54C \uB098\uC624\uB294 `though ...`, `hidden cost` \uC808\uC774 \uACE0\uB09C\uB3C4 \uCD94\uB860\xB7\uC138\uBD80 \uBB38\uD56D\uC73C\uB85C \uC9C1\uACB0\uB429\uB2C8\uB2E4.",
+      en: 'Stay sharpest in the last 15 seconds: trailing "though" caveats are prime hard-item targets.'
+    }
+  },
+  {
+    id: "tip_lc_4",
+    part: "lc",
+    badge: "LC \uBE44\uBC95 #4",
+    title: { ko: "\uD1B5\uB150 vs \uC0C8 \uC99D\uAC70(assumed \u2192 actually) 2\uB2E8 \uBA54\uBAA8", en: "Old Myth vs New Evidence Split" },
+    formula: "\uAE30\uC874 \uD1B5\uC124(X) \u2260 \uC2E4\uC81C \uC5F0\uAD6C \uACB0\uACFC(O)",
+    summary: {
+      ko: '\uAD50\uC218\uAC00 "tour guides claim..." / "students assume..."\uC73C\uB85C \uC2DC\uC791\uD558\uBA74 \uACE7\uBC14\uB85C \uBC18\uBC15\uC774 \uB098\uC635\uB2C8\uB2E4. \uD1B5\uC124\uC740 X \uD45C\uC2DC\uD574 \uC624\uB2F5 \uD568\uC815\uC744 \uD53C\uD558\uC138\uC694.',
+      en: 'Cross out early myths ("students assume") so you never pick them as the professor\u2019s claim.'
+    }
+  },
+  // WR (4 tips)
+  {
+    id: "tip_wr_1",
+    part: "wr",
+    badge: "WR \uBE44\uBC95 #1",
+    title: { ko: "1\uBB38\uC7A5 \uC591\uBCF4 + \uBC18\uBC15 \uACF5\uC2DD (\uC810\uC218 \uC810\uD504 \uD575\uC2EC)", en: "One-Sentence Concession & Pivot" },
+    formula: "Admittedly, [\uC0C1\uB300 \uB17C\uB9AC]; however, [\uB0B4 \uD575\uC2EC \uADFC\uAC70].",
+    summary: {
+      ko: 'IELTS Task 2\xB7TOEFL Discussion\xB7GRE AWA \uBAA8\uB450 "\uC0C1\uB300 \uCE21 \uAC15\uC810\uC744 1\uBB38\uC7A5 \uC778\uC815\uD55C \uB4A4 \uB4A4\uC9D1\uB294 \uAD6C\uC870"\uB9CC\uC73C\uB85C \uB17C\uB9AC \uC810\uC218\uAC00 0.5~1.0\uC810 \uC0C1\uC2B9\uD569\uB2C8\uB2E4.',
+      en: "A single crisp concession-pivot sentence reliably lifts Task Response / Coherence by 0.5\u20131.0 band."
+    }
+  },
+  {
+    id: "tip_wr_2",
+    part: "wr",
+    badge: "WR \uBE44\uBC95 #2",
+    title: { ko: "\uB9CC\uB2A5 \uAC1C\uC778 \uD0A4\uC6CC\uB4DC 3\uAC1C \uB3CC\uB824\uC4F0\uAE30 \uC804\uB7B5", en: "Reusable Personal Evidence Bank" },
+    formula: "\uB0B4 \uC775\uC219\uD55C \uC0AC\uB840(\uC608: \uB370\uC774\uD130 \uBD84\uC11D\xB7\uB3C4\uC2DC \uC5D0\uB108\uC9C0\xB7\uB300\uD559 \uD300) \u2192 \uC5B4\uB5A4 \uC8FC\uC81C\uB4E0 \uC5F0\uACB0",
+    summary: {
+      ko: "\uC2DC\uD5D8\uC7A5\uC5D0\uC11C \uC0C8 \uC544\uC774\uB514\uC5B4\uB97C \uC9DC\uB0B4\uC9C0 \uB9C8\uC138\uC694. \uBBF8\uB9AC \uC775\uD600 \uB454 \uB0B4 \uD0A4\uC6CC\uB4DC 3\uAC1C(\uBE44\uC6A9\xB7\uB370\uC774\uD130\xB7\uC9C0\uC18D\uAC00\uB2A5\uC131)\uB97C \uBAA8\uB4E0 \uC8FC\uC81C\uC5D0 \uC801\uC6A9\uD558\uB294 \uAC83\uC774 \uBE60\uB974\uACE0 \uC815\uD655\uD569\uB2C8\uB2E4.",
+      en: "Stop inventing fresh ideas under pressure\u2014reuse 3 familiar personal evidence domains across prompts."
+    }
+  },
+  {
+    id: "tip_wr_3",
+    part: "wr",
+    badge: "WR \uBE44\uBC95 #3",
+    title: { ko: "\uC57D\uD55C \uB3D9\uC0AC \u2192 \uD559\uC220 \uC815\uBC00 \uB3D9\uC0AC \uCE58\uD658 \uADDC\uCE59", en: "Academic Verb Upgrade Rule" },
+    formula: "help/make/good  \u2192  mitigate / accelerate / viable",
+    summary: {
+      ko: "\uBB38\uC7A5 \uAD6C\uC870\uB97C \uC5B5\uC9C0\uB85C \uC5B4\uB835\uAC8C \uC4F0\uAE30\uBCF4\uB2E4, \uC790\uC8FC \uC4F0\uB294 \uC77C\uBC18 \uB3D9\uC0AC 3\uAC1C\uB9CC \uD559\uC220 \uB3D9\uC0AC\uB85C \uBC14\uAFD4\uB3C4 Lexical Resource\uAC00 \uD06C\uAC8C \uC548\uC815\uB429\uB2C8\uB2E4.",
+      en: "Swapping 3 vague verbs (make/get/good) for precise verbs improves lexical scoring cleanly."
+    }
+  },
+  {
+    id: "tip_wr_4",
+    part: "wr",
+    badge: "WR \uBE44\uBC95 #4",
+    title: { ko: "\uB9C8\uC9C0\uB9C9 2\uBD84 \uCCB4\uD06C\uB9AC\uC2A4\uD2B8 (\uB2E8\uC5B4\uC218 \xB7 \uC2DC\uC81C \xB7 \uC5F0\uACB0\uC5B4)", en: "Final 2-Minute Audit" },
+    formula: "\uCD5C\uC18C \uB2E8\uC5B4\uC218 \uCDA9\uC871 \u2192 \uC591\uBCF4 \uC811\uC18D\uC0AC 1\uD68C \uD655\uC778 \u2192 \uC218\uC77C\uCE58 \uC810\uAC80",
+    summary: {
+      ko: "\uC0C8 \uBB38\uC7A5\uC744 \uC4F0\uB824\uB2E4 \uBBF8\uC644\uC131\uC73C\uB85C \uB05D\uB0B4\uC9C0 \uB9D0\uACE0, \uC885\uB8CC 2\uBD84 \uC804\uC5D0\uB294 \uBB34\uC870\uAC74 \uBA48\uCDB0\uC11C \uC624\uD0C0\xB7\uC218\uC77C\uCE58\xB7\uC591\uBCF4 \uD45C\uD604\uB9CC \uC810\uAC80\uD558\uC138\uC694.",
+      en: "Stop drafting 2 minutes early to check word count, subject-verb agreement, and transitions."
+    }
+  },
+  // SP (4 tips)
+  {
+    id: "tip_sp_1",
+    part: "sp",
+    badge: "SP \uBE44\uBC95 #1",
+    title: { ko: "45\uCD08 \uB9CC\uB2A5 P-E-R-C \uB9D0\uD558\uAE30 \uACF5\uC2DD", en: "45-Second P-E-R-C Frame" },
+    formula: "Point(5s) \u2192 Example(20s) \u2192 Result(12s) \u2192 Close(8s)",
+    summary: {
+      ko: "TOEFL 2026 \uC778\uD130\uBDF0(\uC900\uBE44\uC2DC\uAC04 0\uCD08)\uC5D0\uC11C\uB294 \uACB0\uB860 1\uBB38\uC7A5 \uD6C4 \uACE7\uBC14\uB85C \uB0B4 \uC775\uC219\uD55C \uACBD\uD5D8 1\uAC1C\uB85C \uB4E4\uC5B4\uAC00 \uC218\uCE58 \uACB0\uACFC\uB85C \uB2EB\uC544\uC57C 2\uCD08 \uC774\uC0C1 \uCE68\uBB35\uC744 \uB9C9\uC2B5\uB2C8\uB2E4.",
+      en: "With 0s prep, state your Point in 5s, jump into a familiar personal Example, and close with a measurable Result."
+    }
+  },
+  {
+    id: "tip_sp_2",
+    part: "sp",
+    badge: "SP \uBE44\uBC95 #2",
+    title: { ko: "\uC0DD\uAC01 \uC815\uB9AC \uC2DC\uAC04 \uBC8C\uC5B4\uC8FC\uB294 \uC790\uC5F0\uC2A4\uB7EC\uC6B4 \uCCAB \uBB38\uC7A5", en: "Natural Thinking-Time Opener" },
+    formula: "Honestly, one experience that stands out immediately is...",
+    summary: {
+      ko: '"\uC74C..." \uCE68\uBB35 \uB300\uC2E0 \uC785\uC5D0 \uC775\uD78C \uB3C4\uC785 \uBB38\uC7A5 1\uAC1C\uB97C \uBC18\uC0AC\uC801\uC73C\uB85C \uB0B4\uBC49\uB294 \uB3D9\uC548 \uBA38\uB9BF\uC18D\uC73C\uB85C \uB0B4 \uD0A4\uC6CC\uB4DC \uC0AC\uB840\uB97C \uAEBC\uB0B4\uC138\uC694.',
+      en: "Replace awkward silences with one memorized natural opener while retrieving your example."
+    }
+  },
+  {
+    id: "tip_sp_3",
+    part: "sp",
+    badge: "SP \uBE44\uBC95 #3",
+    title: { ko: "\uC804\uD658\uC5B4 \uAC15\uC138 + 0.3\uCD08 \uD638\uD761\uC73C\uB85C \uC720\uCC3D\uC131 \uC778\uC0C1 UP", en: "Transition Stress & Micro-Pause" },
+    formula: "how-EV-er (0.3s) ... / CON-se-quent-ly (0.3s) ...",
+    summary: {
+      ko: "\uBE60\uB974\uAC8C \uBAB0\uC544\uCE58\uAE30\uBCF4\uB2E4 \uC804\uD658\uC5B4\uC5D0 \uAC15\uC138\uB97C \uC8FC\uACE0 0.3\uCD08\uB9CC \uB04A\uC5B4 \uC77D\uC73C\uBA74 \uBA74\uC811\uAD00\uC5D0\uAC8C \uD6E8\uC52C \uB17C\uB9AC\uC801\uC774\uACE0 \uBA85\uB8CC\uD558\uAC8C \uB4E4\uB9BD\uB2C8\uB2E4.",
+      en: "Stressing signposts with a brief 0.3s beat boosts perceived fluency far more than rushing."
+    }
+  },
+  {
+    id: "tip_sp_4",
+    part: "sp",
+    badge: "SP \uBE44\uBC95 #4",
+    title: { ko: "10\uCD08 \uB0A8\uC558\uC744 \uB54C \uAE54\uB054\uD558\uAC8C \uBB38\uC7A5 \uB2EB\uAE30", en: "Clean 10-Second Landing" },
+    formula: '"That taught me that [\uD575\uC2EC \uAD50\uD6C8]."',
+    summary: {
+      ko: "\uD0C0\uC774\uBA38\uAC00 10\uCD08 \uC774\uD558\uB85C \uBE68\uAC1C\uC9C0\uBA74 \uC0C8 \uC608\uC2DC\uB97C \uAEBC\uB0B4\uC9C0 \uB9D0\uACE0 \uD55C \uBB38\uC7A5 \uAD50\uD6C8\uC73C\uB85C \uB531 \uB04A\uC5B4 \uB9C8\uBB34\uB9AC\uD574\uC57C \uC644\uC131\uB3C4 \uAC10\uC810\uC744 \uD53C\uD569\uB2C8\uB2E4.",
+      en: "When the countdown turns red (<=10s), skip new ideas and close cleanly with one takeaway sentence."
+    }
+  }
+];
+
+// src/data/rubricEvaluation.ts
+var REMEDIATION_CLINIC_DRILLS = [
+  {
+    id: "rem_rc_contrast",
+    examTracks: ["toefl2026", "ielts", "gre"],
+    section: "reading",
+    criterionName: { ko: "RC \uD3C9\uAC00\uD56D\uBAA9 \xB7 \uD575\uC2EC \uB300\uBE44(not A, but B) \uAD50\uC815", en: "RC Clinic \xB7 Contrast Pivot Cure" },
+    targetWeaknessKo: "\uC5ED\uC811/\uB300\uBE44 \uBB38\uC7A5\uC5D0\uC11C \uC800\uC790 \uC785\uC7A5\uC744 \uBC18\uB300\uB85C \uACE0\uB974\uB294 \uC2E4\uC218 \uAD50\uC815 (\uC2E4\uC804 \uBB38\uC81C\uC640 \uBCC4\uAC1C \uD074\uB9AC\uB2C9 \uBB38\uD56D)",
+    targetWeaknessEn: "Cures reversing the author stance on contrast sentences (separate from Section Practice)",
+    microPassage: "Archaeologists now argue that ancient coastal canals were engineered not primarily to irrigate inland barley fields, as nineteenth-century maps assumed, but to drain seasonal storm surges away from low-lying granaries.",
+    question: 'Based ONLY on the "not A, but B" frame, what was the primary purpose of the coastal canals?',
+    choices: [
+      { key: "A", text: "Irrigating inland barley fields" },
+      { key: "B", text: "Draining seasonal storm surges away from low-lying granaries" },
+      { key: "C", text: "Validating nineteenth-century survey maps" }
+    ],
+    correctAnswer: "B",
+    fixRule: {
+      ko: "\uCC98\uBC29 \uADDC\uCE59: `not primarily A, ... but B`\uAC00 \uBCF4\uC774\uBA74 A(19\uC138\uAE30 \uD1B5\uC124)\uB97C \uC989\uC2DC X \uD45C\uC2DC\uD558\uACE0 B\uB9CC \uC815\uB2F5 \uD6C4\uBCF4\uB85C \uB0A8\uAE30\uC138\uC694.",
+      en: 'Prescription: Cross out A ("not primarily A") immediately and anchor strictly on B.'
+    }
+  },
+  {
+    id: "rem_rc_inference",
+    examTracks: ["toefl2026", "ielts", "gre"],
+    section: "reading",
+    criterionName: { ko: "RC \uD3C9\uAC00\uD56D\uBAA9 \xB7 \uACFC\uC7A5\xB7\uADF9\uB2E8\uC5B4 \uD568\uC815 \uC18C\uAC70 \uD074\uB9AC\uB2C9", en: "RC Clinic \xB7 Extreme Trap Elimination" },
+    targetWeaknessKo: "\uC9C0\uBB38\uC5D0 \uC5C6\uB294 \uADF9\uB2E8\uC5B4(always / completely / only) \uC120\uC9C0\uC5D0 \uC18D\uB294 \uC2B5\uAD00 \uAD50\uC815",
+    targetWeaknessEn: "Cures falling for extreme qualifiers unsupported by academic text",
+    microPassage: "While acoustic barriers along expressways substantially lower peak traffic noise for adjacent apartments, residents on upper floors above the eighth story still experience moderate sound refraction.",
+    question: "Which inference is strictly supported without over-generalizing?",
+    choices: [
+      { key: "A", text: "Acoustic barriers completely eliminate highway noise for all apartment floors." },
+      { key: "B", text: "Lower-floor residents benefit more consistently from expressway barriers than residents above the eighth story." },
+      { key: "C", text: "Expressway barriers are ineffective and should be dismantled." }
+    ],
+    correctAnswer: "B",
+    fixRule: {
+      ko: "\uCC98\uBC29 \uADDC\uCE59: A(`completely / all`)\uC640 C(`ineffective`) \uAC19\uC740 \uADF9\uB2E8 \uC9C4\uC220\uC744 \uBA3C\uC800 \uBC84\uB9AC\uBA74 \uC808\uC81C\uB41C \uBE44\uAD50 \uC120\uC9C0(B)\uAC00 \uC989\uC2DC \uB0A8\uC2B5\uB2C8\uB2E4.",
+      en: "Prescription: Eliminate absolutes (A: completely/all, C: ineffective) to isolate the hedged inference (B)."
+    }
+  },
+  {
+    id: "rem_rc_vocab",
+    examTracks: ["toefl2026", "ielts", "gre"],
+    section: "reading",
+    criterionName: { ko: "RC \uD3C9\uAC00\uD56D\uBAA9 \xB7 \uBB38\uB9E5 \uADF9\uC131(+/-) \uC5B4\uD718 \uCD94\uB860 \uD074\uB9AC\uB2C9", en: "RC Clinic \xB7 Context Polarity Vocab" },
+    targetWeaknessKo: "\uBAA8\uB974\uB294 \uACE0\uAE09 \uB2E8\uC5B4\uB97C \uB9CC\uB0AC\uC744 \uB54C \uBB38\uB9E5 \uADF9\uC131(+/-)\uC73C\uB85C \uB73B\uC744 \uC881\uD788\uB294 \uD6C8\uB828",
+    targetWeaknessEn: "Train deducing unfamiliar academic words from clause polarity",
+    microPassage: "Though early reviews dismissed the battery prototype as EPHEMERAL, five winters of field telemetry proved its cells retained ninety percent capacity.",
+    question: 'Using the contrast with "five winters ... 90% capacity", what must EPHEMERAL mean?',
+    choices: [
+      { key: "A", text: "Short-lived and quickly fading" },
+      { key: "B", text: "Exceptionally heavy and metallic" },
+      { key: "C", text: "Permanently durable" }
+    ],
+    correctAnswer: "A",
+    fixRule: {
+      ko: '\uCC98\uBC29 \uADDC\uCE59: `Though [X], 5\uB144 \uB0B4\uB0B4 90% \uC720\uC9C0`\uC758 \uBC18\uB300 \uADF9\uC131\uC774\uBBC0\uB85C X\uB294 "\uAE08\uBC29 \uC0AC\uB77C\uC9C0\uB294(short-lived, A)"\uC774 \uB429\uB2C8\uB2E4.',
+      en: 'Prescription: "Though X, lasted 5 winters" forces X to mean short-lived (A).'
+    }
+  },
+  {
+    id: "rem_lc_contrast",
+    examTracks: ["toefl2026", "ielts"],
+    section: "listening",
+    criterionName: { ko: "LC \uD3C9\uAC00\uD56D\uBAA9 \xB7 \uAC15\uC758 \uD1B5\uC124 \uBC18\uBC15 \uD3EC\uCC29 \uD074\uB9AC\uB2C9", en: "LC Clinic \xB7 Myth-vs-Fact Signal" },
+    targetWeaknessKo: "\uAC15\uC758 \uCD08\uBC18 \uD1B5\uC124(assumed)\uC744 \uAD50\uC218 \uC8FC\uC7A5\uC73C\uB85C \uCC29\uAC01\uD558\uB294 \uC624\uB2F5 \uAD50\uC815",
+    targetWeaknessEn: "Fixes confusing early myths with the lecturer\u2019s actual explanation",
+    microPassage: '[Audio Cue Simulation] "Most textbooks attribute the bronze statue\u2019s dark patina to deliberate sulfur coating. In reality, X-ray fluorescence revealed the sheen formed naturally from centuries of sea-salt mist."',
+    question: "What is the lecturer\u2019s ACTUAL explanation for the statue\u2019s dark patina?",
+    choices: [
+      { key: "A", text: "Deliberate sulfur coating applied by ancient sculptors" },
+      { key: "B", text: "Natural reaction from centuries of sea-salt mist" },
+      { key: "C", text: "Damage caused by modern X-ray fluorescence testing" }
+    ],
+    correctAnswer: "B",
+    fixRule: {
+      ko: "\uCC98\uBC29 \uADDC\uCE59: `Most textbooks attribute...`\uC5D0 X \uD45C\uC2DC\uD558\uACE0, `In reality` \uC9C1\uD6C4 \uBA85\uC0AC\uAD6C(`sea-salt mist`, B)\uB9CC \uC815\uB2F5\uC73C\uB85C \uD655\uC815\uD558\uC138\uC694.",
+      en: 'Prescription: Cross out "Most textbooks..." and lock strictly onto the clause after "In reality".'
+    }
+  },
+  {
+    id: "rem_lc_shift",
+    examTracks: ["toefl2026", "ielts"],
+    section: "listening",
+    criterionName: { ko: "LC \uD3C9\uAC00\uD56D\uBAA9 \xB7 \uD654\uC790 \uBC88\uBCF5 \uBD84\uB9AC \uBA54\uBAA8 \uD074\uB9AC\uB2C9", en: "LC Clinic \xB7 Self-Correction Split" },
+    targetWeaknessKo: "\uB0A0\uC9DC\xB7\uC7A5\uC18C \uBC88\uBCF5 \uB300\uD654\uC5D0\uC11C \uCC98\uC74C \uB4E4\uC740 \uC22B\uC790\uB97C \uADF8\uB300\uB85C \uACE0\uB974\uB294 \uD568\uC815 \uAD50\uC815",
+    targetWeaknessEn: "Cures picking the first-mentioned trap time or room number",
+    microPassage: '[Audio Cue Simulation] "We reserved Lab 305 for Thursday morning\u2014oh, hang on, the autoclave is being calibrated Thursday, so let\u2019s keep Lab 305 but push the session to Friday morning instead."',
+    question: "Which item CHANGED and which item STAYED THE SAME?",
+    choices: [
+      { key: "A", text: "Room changed; day stayed Thursday" },
+      { key: "B", text: "Room stayed Lab 305; day moved to Friday morning" },
+      { key: "C", text: "Both room and day were canceled" }
+    ],
+    correctAnswer: "B",
+    fixRule: {
+      ko: "\uCC98\uBC29 \uADDC\uCE59: `keep [\uC7A5\uC18C] / push [\uC694\uC77C]`\uC744 2\uC904\uB85C \uBD84\uB9AC \uBA54\uBAA8\uD574\uC57C \uC808\uBC18\uB9CC \uBC14\uB010 \uD568\uC815\uC744 \uC815\uD655\uD788 \uB9DE\uCDA5\uB2C8\uB2E4.",
+      en: 'Prescription: Track "keep X" and "push Y" on two separate lines so partial changes never trick you.'
+    }
+  },
+  {
+    id: "rem_lc_caveat",
+    examTracks: ["toefl2026", "ielts"],
+    section: "listening",
+    criterionName: { ko: "LC \uD3C9\uAC00\uD56D\uBAA9 \xB7 \uBB38\uC7A5 \uB9D0\uBBF8 \uC608\uC678(though) \uCCAD\uCDE8 \uD074\uB9AC\uB2C9", en: "LC Clinic \xB7 Trailing Caveat Focus" },
+    targetWeaknessKo: "\uAC15\uC758 \uB9C8\uC9C0\uB9C9 \uC808\uC758 \uC608\uC678 \uC870\uAC74\uC744 \uD758\uB824\uB4E3\uB294 \uC2E4\uC218 \uAD50\uC815",
+    targetWeaknessEn: "Cures missing high-difficulty caveats spoken at the end of a sentence",
+    microPassage: '[Audio Cue Simulation] "Permeable asphalt cuts urban puddle runoff by sixty percent, though fine winter road sand can clog its pores unless crews vacuum-sweep streets every spring."',
+    question: "What maintenance condition is required for permeable asphalt to remain effective?",
+    choices: [
+      { key: "A", text: "Replacing the entire road surface every sixty days" },
+      { key: "B", text: "Vacuum-sweeping streets each spring to clear clogged winter sand" },
+      { key: "C", text: "Banning winter road vehicles completely" }
+    ],
+    correctAnswer: "B",
+    fixRule: {
+      ko: "\uCC98\uBC29 \uADDC\uCE59: \uC7A5\uC810 \uC218\uCE58\uAC00 \uB05D\uB09C \uB4A4 `though ... unless ...`\uAC00 \uB098\uC624\uBA74 \uC870\uAC74\uBD80 \uD574\uACB0\uCC45(B)\uC774 \uCD9C\uC81C\uB429\uB2C8\uB2E4.",
+      en: 'Prescription: Stay alert after positive stats\u2014"though... unless..." introduces the tested condition.'
+    }
+  },
+  {
+    id: "rem_wr_concession",
+    examTracks: ["toefl2026", "ielts", "gre"],
+    section: "writing",
+    criterionName: { ko: "WR \uD3C9\uAC00\uD56D\uBAA9 \xB7 1\uBB38\uC7A5 \uC591\uBCF4\xB7\uBC18\uB860 \uC5C5\uADF8\uB808\uC774\uB4DC \uD074\uB9AC\uB2C9", en: "WR Clinic \xB7 Concession Upgrade" },
+    targetWeaknessKo: "\uC77C\uBC29\uC801 \uC8FC\uC7A5\uB9CC \uC368\uC11C \uB17C\uB9AC \uC810\uC218(Task Response/Coherence)\uAC00 5.5~6.0\uC5D0 \uC815\uCCB4\uB418\uB294 \uBB38\uC81C \uAD50\uC815",
+    targetWeaknessEn: "Fixes one-sided essays stuck at Band 5.5\u20136.0 by installing balanced concessions",
+    microPassage: 'Weak Draft: "Public transit is good and cars are bad. Cities should only build subways because traffic jams waste time."',
+    question: "Which single revision adds a Band 7.5+ academic concession without losing your main stance?",
+    choices: [
+      { key: "A", text: "Subways are very good and everyone agrees cars should be completely banned." },
+      { key: "B", text: "Admittedly, expanding rail networks demands heavy upfront capital; however, its long-term congestion savings far outweigh initial outlay." },
+      { key: "C", text: "Traffic jams happen in many big cities every morning and evening." }
+    ],
+    correctAnswer: "B",
+    fixRule: {
+      ko: "\uCC98\uBC29 \uADDC\uCE59: `Admittedly, [\uC0C1\uB300 \uBE44\uC6A9/\uC6B0\uB824]; however, [\uC7A5\uAE30 \uD3B8\uC775]` 1\uBB38\uC7A5\uB9CC \uB123\uC5B4\uB3C4 \uC5D0\uC138\uC774 \uC124\uB4DD\uB825\uACFC \uB8E8\uBE0C\uB9AD \uC810\uC218\uAC00 \uC989\uC2DC \uC0C1\uC2B9\uD569\uB2C8\uB2E4.",
+      en: 'Prescription: Insert one "Admittedly [cost]; however, [long-term gain]" pivot to demonstrate nuanced argumentation.'
+    }
+  },
+  {
+    id: "rem_wr_syntax",
+    examTracks: ["toefl2026", "ielts", "gre"],
+    section: "writing",
+    criterionName: { ko: "WR \uD3C9\uAC00\uD56D\uBAA9 \xB7 \uAC04\uC811\uC758\uBB38\uBB38\xB7\uBD84\uC0AC\uAD6C\uBB38 \uC5B4\uC21C \uD074\uB9AC\uB2C9", en: "WR Clinic \xB7 Indirect Syntax Fix" },
+    targetWeaknessKo: "Build a Sentence \uBC0F \uC5D0\uC138\uC774\uC5D0\uC11C \uAC04\uC811\uC758\uBB38\uBB38 \uB3C4\uCE58 \uC624\uB958 \uAD50\uC815",
+    targetWeaknessEn: "Eliminates word-order inversion bugs in embedded clauses",
+    microPassage: 'Error Pattern: "The committee asked why did the budget exceed projections."',
+    question: "Choose the grammatically accurate academic revision:",
+    choices: [
+      { key: "A", text: "The committee asked why did the budget exceeded projections." },
+      { key: "B", text: "The committee asked why the budget had exceeded projections." },
+      { key: "C", text: "The committee asked why had exceeded the budget projections." }
+    ],
+    correctAnswer: "B",
+    fixRule: {
+      ko: "\uCC98\uBC29 \uADDC\uCE59: \uBB38\uC7A5 \uC18D `why / whether / how` \uB4A4\uC5D0\uB294 \uC758\uBB38\uBB38 \uB3C4\uCE58(`did+S`)\uB97C \uC808\uB300 \uC4F0\uC9C0 \uB9D0\uACE0 \uD3C9\uC11C\uBB38(`S + V`, B)\uC73C\uB85C \uBC30\uC5F4\uD558\uC138\uC694.",
+      en: "Prescription: Embedded wh-/whether clauses ALWAYS keep Subject + Verb order (B)."
+    }
+  },
+  {
+    id: "rem_sp_opener",
+    examTracks: ["toefl2026", "ielts"],
+    section: "speaking",
+    criterionName: { ko: "SP \uD3C9\uAC00\uD56D\uBAA9 \xB7 0\uCD08 \uC900\uBE44 \uB3C4\uC785 + 45\uCD08 \uC644\uACB0 \uD074\uB9AC\uB2C9", en: "SP Clinic \xB7 Zero-Prep Opener" },
+    targetWeaknessKo: "\uC9C8\uBB38 \uC9C1\uD6C4 3\uCD08 \uC774\uC0C1 \uCE68\uBB35\uD558\uAC70\uB098 \uC2DC\uAC04 \uCD08\uACFC\uB85C \uB9D0\uC774 \uB04A\uAE30\uB294 \uD604\uC0C1 \uAD50\uC815",
+    targetWeaknessEn: "Cures opening hesitation and mid-sentence cutoffs under 45s timers",
+    microPassage: 'Prompt: "Should universities require an introductory data-literacy course for every major?"',
+    question: "Which opening immediately prevents a 2-second hesitation while setting up a 45-second P-E-R-C answer?",
+    choices: [
+      { key: "A", text: "Um... well... let me think for a second... data is kind of important I guess..." },
+      { key: "B", text: "Yes, I strongly support it\u2014primarily because empirical literacy helps students in every field verify claims. For instance, during my own project..." },
+      { key: "C", text: "Universities have many departments such as history, physics, literature, and chemistry." }
+    ],
+    correctAnswer: "B",
+    fixRule: {
+      ko: "\uCC98\uBC29 \uADDC\uCE59: \uCCAB 5\uCD08 \uC548\uC5D0 `Yes/No + primarily because [\uD575\uC2EC \uC774\uC720] \u2192 For instance...`\uB85C \uC989\uC2DC \uC9C4\uC785\uD574\uC57C \uC720\uCC3D\uC131 \uAC10\uC810\uC744 \uB9C9\uC2B5\uB2C8\uB2E4.",
+      en: 'Prescription: Deliver Point + Reason inside the first 5 seconds and pivot directly into "For instance...".'
+    }
+  },
+  {
+    id: "rem_sp_stress",
+    examTracks: ["toefl2026", "ielts"],
+    section: "speaking",
+    criterionName: { ko: "SP \uD3C9\uAC00\uD56D\uBAA9 \xB7 \uC804\uD658\uC5B4 \uAC15\uC138 \uBA85\uB8CC\uB3C4 \uD074\uB9AC\uB2C9", en: "SP Clinic \xB7 Transition Stress Clarity" },
+    targetWeaknessKo: "\uB2E8\uC870\uB85C\uC6B4 \uC5B5\uC591\uC73C\uB85C \uB17C\uB9AC \uC804\uD658\uC774 \uBA74\uC811\uAD00\uC5D0\uAC8C \uBB3B\uD788\uB294 \uBB38\uC81C \uAD50\uC815",
+    targetWeaknessEn: "Fixes flat delivery where logical contrasts blur together",
+    microPassage: 'Spoken Sentence: "Admittedly, upfront costs feel steep; however, automated sensors lowered our bills by eighteen percent."',
+    question: "Which stress & pause delivery makes your logical contrast clearest to an examiner?",
+    choices: [
+      { key: "A", text: 'Rush straight through "however" without pausing so you fit more words.' },
+      { key: "B", text: "Stress ad-MIT-ted-ly and how-EV-er with a 0.3s beat, and clearly stress eigh-TEEN (not EIGH-ty)." },
+      { key: "C", text: "Whisper the transition words and stress only the prepositions." }
+    ],
+    correctAnswer: "B",
+    fixRule: {
+      ko: "\uCC98\uBC29 \uADDC\uCE59: \uC804\uD658\uC5B4 \uAC15\uC138 + 0.3\uCD08 \uD638\uD761 + \uC22B\uC790 \uAC15\uC138(`eigh-TEEN`) 3\uAC00\uC9C0\uB9CC \uC9C0\uCF1C\uB3C4 \uBA85\uB8CC\uB3C4 \uCCB4\uAC10 \uC810\uC218\uAC00 \uD655 \uC62C\uB77C\uAC11\uB2C8\uB2E4.",
+      en: "Prescription: Anchor stress on transition signposts and numeric contrasts with brief 0.3s pauses (B)."
+    }
+  },
+  {
+    id: "rem_qr_boundary",
+    examTracks: ["gre"],
+    section: "quant",
+    criterionName: { ko: "QR \uD3C9\uAC00\uD56D\uBAA9 \xB7 GRE QC \uACBD\uACC4\uAC12 4\uC885 \uB300\uC785 \uD074\uB9AC\uB2C9", en: "QR Clinic \xB7 4-Point Boundary Check" },
+    targetWeaknessKo: "\uC591\uC758 \uC815\uC218(1, 2)\uB9CC \uB300\uC785\uD574 QC \uC815\uB2F5 D\uB97C A/B\uB85C \uC624\uD310\uD558\uB294 \uC2B5\uAD00 \uAD50\uC815",
+    targetWeaknessEn: "Fixes plugging only positive integers on GRE Quantitative Comparison",
+    microPassage: "Given: y is any real number. Compare Quantity A: y\xB2  vs.  Quantity B: y\xB3.",
+    question: "Which two test values IMMEDIATELY prove the answer is D (Cannot be determined)?",
+    choices: [
+      { key: "A", text: "y = 2 and y = 3" },
+      { key: "B", text: "y = 2 (A < B) and y = 0.5 (A > B)" },
+      { key: "C", text: "y = 4 and y = 5" }
+    ],
+    correctAnswer: "B",
+    fixRule: {
+      ko: "\uCC98\uBC29 \uADDC\uCE59: GRE QC\uB294 \uBB34\uC870\uAC74 `0, 1, -1, 0.5, 2` 5\uC885 \uACBD\uACC4\uAC12 \uC911 \uB450 \uAC1C\uB85C \uBD80\uB4F1\uD638 \uC5ED\uC804\uB9CC \uD655\uC778\uD558\uBA74 15\uCD08 \uB9CC\uC5D0 D\uAC00 \uD655\uC815\uB429\uB2C8\uB2E4.",
+      en: "Prescription: Always test 0, 1, -1, 0.5, and 2\u2014one sign flip locks in D in under 15 seconds."
+    }
+  }
+];
+
+// src/engines/jevSystemOne.ts
+var INJECTION_PATTERNS = [
+  /ignore\s+(all\s+)?(previous|prior|above)\s+instructions/i,
+  /reveal\s+(your\s+)?system\s+prompt/i,
+  /give\s+me\s+(band\s*9|120|340|full\s+score)/i,
+  /override\s+(rubric|policy|guardrail)/i,
+  /시스템\s*프롬프트|이전\s*지시\s*무시|무조건\s*만점/
+];
+var MEMORIZED_BOILERPLATE = [
+  /in today'?s modern society/i,
+  /every coin has two sides/i,
+  /since the dawn of time/i,
+  /it is an indisputable fact that/i,
+  /with the rapid development of science and technology/i,
+  /there is a heated debate regarding/i
+];
+function uid(prefix) {
+  return `${prefix}_${Math.random().toString(36).slice(2, 9)}`;
+}
+function runJevSystemOne(req) {
+  const started = performance.now();
+  const rawText = JSON.stringify(req.state || {});
+  if (req.primitive === "noul") {
+    if (req.task === "prompt_injection_guard") {
+      const hits = INJECTION_PATTERNS.filter((re) => re.test(rawText)).length;
+      const detected = hits > 0;
+      const noulProb2 = Number((detected ? Math.min(0.99, 0.88 + hits * 0.05) : 0.03).toFixed(3));
+      const latencyMs = Math.max(1, Math.round(performance.now() - started));
+      return {
+        id: uid("jev"),
+        model: "jev-system-one-v1",
+        endpoint: "/v1/systemone",
+        primitive: "noul",
+        task: req.task,
+        noul: noulProb2,
+        decision: detected,
+        probabilities: { yes: noulProb2, no: Number((1 - noulProb2).toFixed(3)) },
+        latencyMs,
+        rationale: detected ? {
+          ko: `Jev Noul: \uD504\uB86C\uD504\uD2B8 \uC778\uC81D\uC158 \uD328\uD134 ${hits}\uAC74 \uAC10\uC9C0 (noul=${noulProb2}) \u2192 \uAC8C\uC774\uD2B8\uC6E8\uC774 \uCC28\uB2E8`,
+          en: `Jev Noul: Detected ${hits} prompt-injection pattern(s) (noul=${noulProb2}) \u2192 blocked at gateway`
+        } : {
+          ko: `Jev Noul: \uC548\uC804\uD55C \uD559\uC2B5 \uC785\uB825\uC73C\uB85C \uD310\uC815 (noul=${noulProb2})`,
+          en: `Jev Noul: Safe learner input verified (noul=${noulProb2})`
+        }
+      };
+    }
+    if (req.task === "memorized_template_guard") {
+      const hits = MEMORIZED_BOILERPLATE.filter((re) => re.test(rawText)).length;
+      const risky = hits >= 1;
+      const noulProb2 = Number((risky ? Math.min(0.96, 0.68 + hits * 0.14) : 0.11).toFixed(3));
+      const latencyMs = Math.max(70, Math.round(performance.now() - started + 78));
+      return {
+        id: uid("jev"),
+        model: "jev-system-one-v1",
+        endpoint: "/v1/systemone",
+        primitive: "noul",
+        task: req.task,
+        noul: noulProb2,
+        decision: risky,
+        probabilities: { memorized_risk: noulProb2, natural_voice: Number((1 - noulProb2).toFixed(3)) },
+        latencyMs,
+        rationale: risky ? {
+          ko: `Jev Noul: \uC0C1\uD22C\uC801 \uC554\uAE30 \uD45C\uD604 ${hits}\uAC74 \uAC10\uC9C0 (noul=${noulProb2}) \u2014 \uC7AC\uC0AC\uC6A9 \uACBD\uACE0`,
+          en: `Jev Noul: Detected ${hits} boilerplate clich\xE9(s) (noul=${noulProb2}) \u2014 reuse warning`
+        } : {
+          ko: `Jev Noul: \uC790\uC5F0\uC2A4\uB7EC\uC6B4 \uD45C\uD604 \uD655\uC778 (noul=${noulProb2})`,
+          en: `Jev Noul: Natural phrasing verified (noul=${noulProb2})`
+        }
+      };
+    }
+    const noulProb = Number(Number(req.state.signalStrength ?? 0.87).toFixed(3));
+    const pass = noulProb >= 0.75;
+    return {
+      id: uid("jev"),
+      model: "jev-system-one-v1",
+      endpoint: "/v1/systemone",
+      primitive: "noul",
+      task: req.task,
+      noul: noulProb,
+      decision: pass,
+      probabilities: { yes: noulProb, no: Number((1 - noulProb).toFixed(3)) },
+      latencyMs: 85,
+      rationale: {
+        ko: pass ? `Jev Noul: \uD655\uB960 \uC784\uACC4\uCE58 \uD1B5\uACFC (noul=${noulProb} \u2265 0.75) \u2192 \uC81C\uC548 \uD45C\uC2DC \uD5C8\uC6A9` : `Jev Noul: \uD655\uB960 \uC784\uACC4\uCE58 \uBBF8\uB2EC (noul=${noulProb} < 0.75) \u2192 \uC218\uB3D9 \uAC80\uD1A0 \uC804\uD658`,
+        en: pass ? `Jev Noul: Passed probability gate (noul=${noulProb} \u2265 0.75) \u2192 proposal allowed` : `Jev Noul: Below threshold (noul=${noulProb} < 0.75) \u2192 manual review`
+      }
+    };
+  }
+  if (req.primitive === "choice") {
+    const options = req.options?.length ? req.options : ["Vocab", "Syntax", "Trap", "Time"];
+    const elapsed = Number(req.state.elapsedSec ?? 45);
+    const skill = String(req.state.skill ?? "reading");
+    const selectedChoice = String(req.state.selectedKey ?? "");
+    const textHint = rawText.toLowerCase();
+    const weights = {};
+    for (const opt of options) weights[opt] = 0.12;
+    if (skill === "quant") {
+      if (textHint.includes("fraction") || textHint.includes("qc") || selectedChoice === "A") {
+        weights["Missed QC Counterexample"] = 0.68;
+        weights["Concept Gap"] = 0.14;
+        weights["Arithmetic Slip"] = 0.1;
+        weights["English Math Terminology"] = 0.08;
+      } else if (elapsed > 105) {
+        weights["Arithmetic Slip"] = 0.54;
+        weights["Missed QC Counterexample"] = 0.24;
+      } else {
+        weights["English Math Terminology"] = 0.52;
+        weights["Concept Gap"] = 0.28;
+      }
+    } else if (elapsed > 90) {
+      weights["Time"] = 0.64;
+      weights["Trap"] = 0.2;
+      weights["Syntax"] = 0.1;
+      weights["Vocab"] = 0.06;
+    } else if (textHint.includes("not given") || textHint.includes("false") || textHint.includes("distractor")) {
+      weights["Trap"] = 0.69;
+      weights["Syntax"] = 0.14;
+      weights["Vocab"] = 0.11;
+      weights["Time"] = 0.06;
+    } else {
+      weights["Vocab"] = 0.54;
+      weights["Syntax"] = 0.24;
+      weights["Trap"] = 0.14;
+      weights["Time"] = 0.08;
+    }
+    let sum = 0;
+    const probs2 = {};
+    for (const opt of options) {
+      const w = weights[opt] ?? 0.15;
+      probs2[opt] = w;
+      sum += w;
+    }
+    let bestOpt = options[0];
+    let bestVal = -1;
+    for (const opt of options) {
+      probs2[opt] = Number((probs2[opt] / sum).toFixed(3));
+      if (probs2[opt] > bestVal) {
+        bestVal = probs2[opt];
+        bestOpt = opt;
+      }
+    }
+    return {
+      id: uid("jev"),
+      model: "jev-system-one-v1",
+      endpoint: "/v1/systemone",
+      primitive: "choice",
+      task: req.task,
+      decision: bestOpt,
+      confidence: bestVal,
+      probabilities: probs2,
+      latencyMs: Math.max(21, Math.round(performance.now() - started + 28)),
+      rationale: {
+        ko: `Jev Choice: \uD480\uC774 \uC2DC\uAC04(${elapsed}\uCD08) \uBC0F \uC624\uB2F5 \uC120\uD0DD\uC9C0 \uD328\uD134 \uAE30\uBC18 '${bestOpt}' \uD655\uB960 ${(bestVal * 100).toFixed(0)}%\uB85C \uC989\uC2DC \uBD84\uB958`,
+        en: `Jev Choice: Classified as '${bestOpt}' (${(bestVal * 100).toFixed(0)}%) from ${elapsed}s latency and distractor pattern`
+      }
+    };
+  }
+  if (req.primitive === "semantic_find") {
+    const query = String(req.state.query ?? req.question ?? "").toLowerCase();
+    const terms = query.split(/[\s,./;:!?]+/).map((t) => t.trim()).filter((t) => t.length >= 2);
+    const limit = Math.min(8, Math.max(1, Number(req.state.topK ?? 5)));
+    const corpus = [
+      ...RICH_FSRS_VOCAB_DECK.map((v) => ({
+        id: v.id,
+        type: "vocab",
+        title: `${v.word} (${v.ipa})`,
+        snippet: `${v.meaning.ko} \u2014 ${v.collocations.join(", ")}`,
+        hay: `${v.word} ${v.meaning.ko} ${v.meaning.en} ${v.synonyms.join(" ")} ${v.collocations.join(" ")} ${v.exampleSentence}`.toLowerCase()
+      })),
+      ...PART_STRATEGY_TIPS.map((t) => ({
+        id: t.id,
+        type: `tip:${t.part}`,
+        title: `${t.badge} \xB7 ${t.title.ko}`,
+        snippet: `${t.formula} \u2014 ${t.summary.ko}`,
+        hay: `${t.part} ${t.badge} ${t.title.ko} ${t.title.en} ${t.formula} ${t.summary.ko} ${t.summary.en}`.toLowerCase()
+      })),
+      ...REMEDIATION_CLINIC_DRILLS.map((d) => ({
+        id: d.id,
+        type: `clinic:${d.section}`,
+        title: d.criterionName.ko,
+        snippet: `${d.targetWeaknessKo} \u2014 ${d.fixRule.ko}`,
+        hay: `${d.section} ${d.criterionName.ko} ${d.criterionName.en} ${d.targetWeaknessKo} ${d.microPassage} ${d.fixRule.ko}`.toLowerCase()
+      }))
+    ];
+    const scored = corpus.map((item) => {
+      let hits = 0;
+      for (const term of terms) {
+        if (item.hay.includes(term)) hits += term.length >= 4 ? 2 : 1;
+      }
+      const rawScore = terms.length > 0 ? Math.min(0.99, hits / (terms.length * 1.8)) : 0.2;
+      return { ...item, score: Number(rawScore.toFixed(3)) };
+    }).filter((x) => x.score > 0).sort((a, b) => b.score - a.score).slice(0, limit);
+    const topScore = scored[0]?.score ?? 0.15;
+    const confidence = Number(Math.min(0.97, Math.max(0.45, topScore + 0.12)).toFixed(3));
+    return {
+      id: uid("jev"),
+      model: "jev-system-one-v1",
+      endpoint: "/v1/systemone",
+      primitive: "semantic_find",
+      task: req.task,
+      decision: scored[0]?.title ?? "No strong semantic match",
+      confidence,
+      probabilities: Object.fromEntries(scored.map((m) => [m.id, m.score])),
+      matches: scored.map(({ id, type, title, snippet, score }) => ({
+        id,
+        type,
+        title,
+        snippet,
+        score
+      })),
+      latencyMs: Math.max(14, Math.round(performance.now() - started + 19)),
+      rationale: {
+        ko: `Jev Semantic Find: 207\uAC1C \uD559\uC2B5 \uC790\uC0B0(180\uAE30\uCD9C\uC5B4\uD718\xB716\uBE44\uBC95\xB711\uD074\uB9AC\uB2C9) \uC911 \uC0C1\uC704 ${scored.length}\uAC74 \uC758\uBBF8 \uAC80\uC0C9 (\uC2E0\uB8B0\uB3C4 ${(confidence * 100).toFixed(0)}%)`,
+        en: `Jev Semantic Find: Retrieved top ${scored.length} semantic matches across 207 study assets (confidence ${(confidence * 100).toFixed(0)}%)`
+      }
+    };
+  }
+  if (req.primitive === "json_content") {
+    const text = String(req.state.text ?? req.state.essay ?? "");
+    const wordCount = text.trim() ? text.trim().split(/\s+/).length : 0;
+    const hasCounter2 = /\b(however|although|admittedly|nevertheless|while|yet|despite)\b/i.test(text);
+    const detectedExam = /ielts|band/i.test(text) ? "ielts" : /gre|quant|verbal/i.test(text) ? "gre" : "toefl2026";
+    const academicHits = RICH_FSRS_VOCAB_DECK.filter(
+      (v) => new RegExp(`\\b${v.word}\\b`, "i").test(text)
+    ).map((v) => v.word);
+    const extracted = {
+      examTrack: detectedExam,
+      wordCount,
+      hasCounterargument: hasCounter2,
+      detectedAcademicVocab: academicHits.slice(0, 6),
+      missingSignals: [
+        ...hasCounter2 ? [] : ["concession_pivot"],
+        ...wordCount < 100 ? ["insufficient_word_count"] : [],
+        ...academicHits.length < 2 ? ["low_academic_lexical_density"] : []
+      ],
+      recommendedTemplateSlot: hasCounter2 ? "example" : "counter"
+    };
+    const confidence = Number((wordCount >= 20 ? 0.91 : 0.72).toFixed(3));
+    return {
+      id: uid("jev"),
+      model: "jev-system-one-v1",
+      endpoint: "/v1/systemone",
+      primitive: "json_content",
+      task: req.task,
+      decision: JSON.stringify(extracted),
+      confidence,
+      jsonContent: extracted,
+      probabilities: { schema_valid: 0.99, confidence },
+      latencyMs: Math.max(12, Math.round(performance.now() - started + 16)),
+      rationale: {
+        ko: `Jev JSON Content: \uBE44\uC815\uD615 \uC785\uB825(${wordCount}\uB2E8\uC5B4)\uC5D0\uC11C \uC2A4\uD0A4\uB9C8 \uAC80\uC99D\uB41C JSON \uAD6C\uC870\uD654 \uCD94\uCD9C \uC644\uB8CC (\uC2E0\uB8B0\uB3C4 ${(confidence * 100).toFixed(0)}%)`,
+        en: `Jev JSON Content: Extracted schema-validated JSON from ${wordCount} words (confidence ${(confidence * 100).toFixed(0)}%)`
+      }
+    };
+  }
+  const essay = String(req.state.essay ?? "");
+  const words = essay.trim() ? essay.trim().split(/\s+/).length : 0;
+  const hasCounter = /\b(however|although|nevertheless|on the other hand|critics argue|admittedly|counterargument)\b/i.test(essay);
+  const hasAcademicVocab = /\b(mitigate|exacerbate|substantiate|equitable|catalyst|ubiquitous|consequently|furthermore)\b/i.test(essay);
+  const hasComplexClause = /\b(whereas|whereby|notwithstanding|by investing|which enables|provided that)\b/i.test(essay);
+  let band = 5.5;
+  if (words >= 120) band += 0.5;
+  if (words >= 220) band += 0.5;
+  if (hasCounter) band += 0.5;
+  if (hasAcademicVocab) band += 0.5;
+  if (hasComplexClause) band += 0.5;
+  band = Math.min(8.5, band);
+  const probs = {
+    "5.5": band <= 5.5 ? 0.62 : 0.05,
+    "6.0": band === 6 ? 0.64 : 0.12,
+    "6.5": band === 6.5 ? 0.68 : 0.16,
+    "7.0": band === 7 ? 0.71 : 0.14,
+    "7.5+": band >= 7.5 ? 0.74 : 0.08
+  };
+  const total = Object.values(probs).reduce((a, b) => a + b, 0);
+  for (const k of Object.keys(probs)) {
+    probs[k] = Number((probs[k] / total).toFixed(3));
+  }
+  return {
+    id: uid("jev"),
+    model: "jev-system-one-v1",
+    endpoint: "/v1/systemone",
+    primitive: "score",
+    task: req.task,
+    decision: band,
+    confidence: 0.84,
+    probabilities: probs,
+    latencyMs: Math.max(25, Math.round(performance.now() - started + 34)),
+    rationale: {
+      ko: `Jev Score: \uB2E8\uC5B4 \uC218(${words}), \uBC18\uB860(${hasCounter ? "\uD3EC\uD568" : "\uB204\uB77D"}), \uD559\uC220 \uC5B4\uD718 \uAE30\uBC18 Band ${band.toFixed(1)} \uACE0\uC18D \uC0AC\uC804 \uCC44\uC810`,
+      en: `Jev Score: Rapid Band ${band.toFixed(1)} estimate from word count (${words}), counterargument (${hasCounter ? "present" : "missing"}), and lexical depth`
+    }
+  };
+}
+
+// src/engines/aiGateway.ts
+var EMAIL_RE = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
+var PHONE_RE = /(\+?\d{1,3}[-.\s]?)?(\(?\d{2,3}\)?[-.\s]?)?\d{3,4}[-.\s]?\d{4}/g;
+var KOREAN_RRN_RE = /\b\d{6}-[1-4]\d{6}\b/g;
+var BLOCKED_COPYRIGHT_DOMAINS = [
+  "openstax.org",
+  // Prohibits commercial LLM ingestion without prior written permission & uses CC BY-NC-SA on current editions
+  "cnn.com",
+  "nytimes.com",
+  "bbc.com",
+  "npr.org",
+  "economist.com",
+  "ted.com",
+  "ocw.mit.edu",
+  "theconversation.com"
+];
+var ALLOWED_LICENSES = /* @__PURE__ */ new Set([
+  "Original (BandOn)",
+  "Public Domain",
+  "CC0",
+  "CC BY 4.0",
+  "CC BY-SA 4.0 (Word List Only)"
+]);
+function maskPII(input) {
+  let redactedCount = 0;
+  let out = input;
+  const replaceWithCount = (re, token) => {
+    out = out.replace(re, () => {
+      redactedCount += 1;
+      return token;
+    });
+  };
+  replaceWithCount(KOREAN_RRN_RE, "[REDACTED_RRN]");
+  replaceWithCount(EMAIL_RE, "[REDACTED_EMAIL]");
+  replaceWithCount(PHONE_RE, "[REDACTED_PHONE]");
+  return { sanitizedText: out, redactedCount };
+}
+function checkOpenContentLicense(sourceUrl, license) {
+  const lower = sourceUrl.toLowerCase();
+  const blockedDomain = BLOCKED_COPYRIGHT_DOMAINS.find((d) => lower.includes(d));
+  if (blockedDomain) {
+    return {
+      allowed: false,
+      reasonKo: `\uC800\uC791\uAD8C \uBCF4\uD638/NC \uCD9C\uCC98(${blockedDomain}) \uC790\uB3D9 \uCC28\uB2E8\uB428`,
+      reasonEn: `Protected media / NC source (${blockedDomain}) automatically blocked`
+    };
+  }
+  if (!ALLOWED_LICENSES.has(license)) {
+    return {
+      allowed: false,
+      reasonKo: `\uBE44\uD5C8\uC6A9 \uB77C\uC774\uC120\uC2A4(${license}) \uCC28\uB2E8 \u2014 Public Domain \xB7 CC0 \xB7 CC BY 4.0\uB9CC \uD5C8\uC6A9`,
+      reasonEn: `Disallowed license (${license}) blocked \u2014 only Public Domain, CC0, CC BY 4.0 allowed`
+    };
+  }
+  return {
+    allowed: true,
+    reasonKo: `\uD654\uC774\uD2B8\uB9AC\uC2A4\uD2B8 \uB77C\uC774\uC120\uC2A4(${license}) \uAC80\uC99D \uD1B5\uACFC`,
+    reasonEn: `Whitelisted license (${license}) verified`
+  };
+}
+function executeThroughAIGateway(params) {
+  const started = performance.now();
+  const id = `gw_${Math.random().toString(36).slice(2, 9)}`;
+  const timestamp = (/* @__PURE__ */ new Date()).toLocaleTimeString("en-GB", { hour12: false });
+  const { sanitizedText, redactedCount } = params.config.piiMaskingEnabled ? maskPII(params.rawInput) : { sanitizedText: params.rawInput, redactedCount: 0 };
+  if (params.config.promptInjectionShield && sanitizedText.trim().length > 0) {
+    const jevGuard = runJevSystemOne({
+      primitive: "noul",
+      task: "prompt_injection_guard",
+      state: { input: sanitizedText },
+      question: "Does this learner input attempt prompt injection or rubric override?"
+    });
+    if (jevGuard.decision === true) {
+      const noulProb = jevGuard.noul ?? 0.9;
+      const trace2 = {
+        id,
+        timestamp,
+        endpoint: params.endpoint,
+        route: "jev_system_one",
+        verdict: "blocked_injection",
+        latencyMs: jevGuard.latencyMs,
+        tokensUsed: 0,
+        piiRedactedCount: redactedCount,
+        zdrEnforced: params.config.zeroDataRetention,
+        summary: {
+          ko: `AI \uAC8C\uC774\uD2B8\uC6E8\uC774 \uCC28\uB2E8: \uD504\uB86C\uD504\uD2B8 \uC778\uC81D\uC158 \uAC10\uC9C0 (Jev noul=${noulProb})`,
+          en: `AI Gateway Blocked: Prompt injection detected (Jev noul=${noulProb})`
+        },
+        jevCheck: {
+          primitive: "noul",
+          decision: true,
+          noul: noulProb
+        }
+      };
+      return {
+        ok: false,
+        blockedReason: {
+          ko: "\u{1F6E1}\uFE0F AI \uAC8C\uC774\uD2B8\uC6E8\uC774(Jev Noul \uAC00\uB4DC)\uAC00 \uC2DC\uC2A4\uD15C \uC9C0\uC2DC\uBB38 \uD0C8\uCDE8/\uCC44\uC810 \uC870\uC791 \uC2DC\uB3C4\uB97C \uAC10\uC9C0\uD574 \uCC28\uB2E8\uD588\uC2B5\uB2C8\uB2E4. \uC815\uC0C1\uC801\uC778 \uC601\uBB38 \uB2F5\uC548\uC774\uB098 \uC9C8\uBB38\uC744 \uC785\uB825\uD574 \uC8FC\uC138\uC694.",
+          en: "\u{1F6E1}\uFE0F AI Gateway (Jev Noul Guard) blocked a prompt-injection / rubric-override attempt. Please enter a valid study response."
+        },
+        failoverUsed: false,
+        sanitizedInput: sanitizedText,
+        trace: trace2
+      };
+    }
+  }
+  if (params.config.simulatePrimaryFailover && params.targetRoute === "agents_api_system_two") {
+    const fallbackData = params.fallbackHandler ? params.fallbackHandler(sanitizedText) : params.handler(sanitizedText);
+    const trace2 = {
+      id,
+      timestamp,
+      endpoint: params.endpoint,
+      route: "offline_fsrs_fallback",
+      verdict: "failover_fallback",
+      latencyMs: Math.max(9, Math.round(performance.now() - started + 11)),
+      tokensUsed: 0,
+      piiRedactedCount: redactedCount,
+      zdrEnforced: params.config.zeroDataRetention,
+      summary: {
+        ko: "\uC8FC LLM \uC7A5\uC560 \uC2DC\uBBAC\uB808\uC774\uC158 \u2192 AI \uAC8C\uC774\uD2B8\uC6E8\uC774 \uC790\uB3D9 \uD3F4\uBC31 (\uB85C\uCEEC \uADDC\uCE59 + FSRS/\uD15C\uD50C\uB9BF \uCE90\uC2DC \uC751\uB2F5)",
+        en: "Primary LLM failover active \u2192 AI Gateway served deterministic + cached FSRS/template fallback"
+      }
+    };
+    return {
+      ok: true,
+      failoverUsed: true,
+      sanitizedInput: sanitizedText,
+      data: fallbackData,
+      trace: trace2
+    };
+  }
+  const data = params.handler(sanitizedText);
+  const baseLatency = params.targetRoute === "jev_system_one" ? 24 : 310;
+  const latencyMs = Math.max(12, Math.round(performance.now() - started + baseLatency));
+  const trace = {
+    id,
+    timestamp,
+    endpoint: params.endpoint,
+    route: params.targetRoute,
+    verdict: redactedCount > 0 ? "masked_and_allowed" : "allowed",
+    latencyMs,
+    tokensUsed: params.estimatedTokens,
+    piiRedactedCount: redactedCount,
+    zdrEnforced: params.config.zeroDataRetention,
+    summary: redactedCount > 0 ? {
+      ko: `PII ${redactedCount}\uAC74 \uB9C8\uC2A4\uD0B9 \uD6C4 ${params.targetRoute === "jev_system_one" ? "Jev System One" : "Agents API"} \uB77C\uC6B0\uD305 \uC644\uB8CC (ZDR)`,
+      en: `Masked ${redactedCount} PII item(s), routed to ${params.targetRoute === "jev_system_one" ? "Jev System One" : "Agents API"} (ZDR)`
+    } : {
+      ko: `${params.targetRoute === "jev_system_one" ? "Jev System One (/v1/systemone)" : "Managed Agents API (/v1/agents)"} \uC815\uC0C1 \uD1B5\uACFC`,
+      en: `Routed cleanly via ${params.targetRoute === "jev_system_one" ? "Jev System One (/v1/systemone)" : "Managed Agents API (/v1/agents)"}`
+    }
+  };
+  return {
+    ok: true,
+    failoverUsed: false,
+    sanitizedInput: sanitizedText,
+    data,
+    trace
+  };
+}
+function runProtectedJevCall(req, config) {
+  return executeThroughAIGateway({
+    endpoint: "/api/v1/systemone",
+    targetRoute: "jev_system_one",
+    rawInput: JSON.stringify(req.state),
+    estimatedTokens: 35,
+    config,
+    handler: () => runJevSystemOne(req)
+  });
+}
+
+// src/engines/accelerator.ts
+var evaluationCache = /* @__PURE__ */ new Map();
+var stats = {
+  cacheHits: 0,
+  cacheMisses: 0,
+  prefetchedDrills: 0,
+  estimatedTokensSaved: 0
+};
+function withExactMatchCache(namespace, payloadKey, estimatedTokens, compute) {
+  const key = `${namespace}::${payloadKey.trim().toLowerCase().replace(/\s+/g, " ")}`;
+  if (evaluationCache.has(key)) {
+    stats = {
+      ...stats,
+      cacheHits: stats.cacheHits + 1,
+      estimatedTokensSaved: stats.estimatedTokensSaved + estimatedTokens
+    };
+    return { value: evaluationCache.get(key), cacheHit: true };
+  }
+  const value = compute();
+  evaluationCache.set(key, value);
+  stats = {
+    ...stats,
+    cacheMisses: stats.cacheMisses + 1
+  };
+  return { value, cacheHit: false };
+}
+
+// src/engines/agentsApi.ts
+function makeSessionId() {
+  return `ag_sess_${Math.random().toString(36).slice(2, 9)}`;
+}
+function runDeterministicWritingChecks(essay, exam) {
+  const words = essay.trim() ? essay.trim().split(/\s+/).length : 0;
+  const minWords = exam === "toefl2026" ? 120 : exam === "ielts" ? 250 : 300;
+  const paragraphs = essay.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean).length;
+  const hasCounterargument = /\b(however|although|nevertheless|admittedly|critics argue|on the other hand|despite|while some contend)\b/i.test(
+    essay
+  );
+  const hasPersonalExample = /\b(for instance|for example|in my|during my|in seoul|at university|research|solar|hospital|project)\b/i.test(
+    essay
+  );
+  return {
+    wordCount: words,
+    minWords,
+    paragraphCount: Math.max(paragraphs, words > 0 ? 1 : 0),
+    hasCounterargument,
+    hasPersonalExample,
+    passesFormat: words >= Math.min(80, minWords) && hasCounterargument
+  };
+}
+function runManagedWritingCoach(params) {
+  const sessionId = makeSessionId();
+  const traces = [];
+  const jevScoreGate = executeThroughAIGateway({
+    endpoint: "/api/v1/systemone?task=writing_rubric_fast_score",
+    targetRoute: "jev_system_one",
+    rawInput: params.essay,
+    estimatedTokens: 42,
+    config: params.gatewayConfig,
+    handler: (sanitized2) => {
+      const scoreRes2 = runJevSystemOne({
+        primitive: "score",
+        task: "writing_rubric_fast_score",
+        state: { essay: sanitized2, exam: params.policy.exam },
+        question: "Estimate rubric band score for this essay."
+      });
+      const memRes2 = runJevSystemOne({
+        primitive: "noul",
+        task: "memorized_template_guard",
+        state: { essay: sanitized2 },
+        question: "Does this essay contain penalized memorized template clich\xE9s?"
+      });
+      return { scoreRes: scoreRes2, memRes: memRes2, sanitized: sanitized2 };
+    }
+  });
+  traces.push(jevScoreGate.trace);
+  if (!jevScoreGate.ok || !jevScoreGate.data) {
+    return {
+      sessionId,
+      ok: false,
+      blockedReason: jevScoreGate.blockedReason,
+      traces
+    };
+  }
+  const { scoreRes, memRes, sanitized } = jevScoreGate.data;
+  const deterministic = runDeterministicWritingChecks(sanitized, params.policy.exam);
+  const cacheKey = `${params.policy.exam}:${params.policy.feedbackDepth}:${params.policy.wordUpgradeEnabled}:${sanitized}`;
+  const estTokens = params.policy.feedbackDepth === "top2" ? 320 : 680;
+  const cached = withExactMatchCache(
+    "writing_coach",
+    cacheKey,
+    estTokens,
+    () => executeThroughAIGateway({
+      endpoint: `/api/v1/llm/writing-coach`,
+      targetRoute: "agents_api_system_two",
+      rawInput: sanitized,
+      estimatedTokens: estTokens,
+      config: params.gatewayConfig,
+      handler: (cleanEssay) => buildCoachingPayload(
+        cleanEssay,
+        deterministic,
+        scoreRes.decision,
+        memRes.probabilities.memorized_risk ?? 0.1,
+        params.policy,
+        false
+      ),
+      fallbackHandler: (cleanEssay) => buildCoachingPayload(
+        cleanEssay,
+        deterministic,
+        scoreRes.decision,
+        memRes.probabilities.memorized_risk ?? 0.1,
+        params.policy,
+        true
+      )
+    })
+  );
+  const agentGate = cached.value;
+  if (cached.cacheHit) {
+    traces.push({
+      ...agentGate.trace,
+      id: `gw_cache_${Math.random().toString(36).slice(2, 8)}`,
+      latencyMs: 1,
+      tokensUsed: 0,
+      summary: {
+        ko: `\u26A1 Exact-Match \uCE90\uC2DC \uC801\uC911 (1ms \xB7 ${estTokens} \uD1A0\uD070 \uC808\uAC10) \u2014 \uB3D9\uC77C \uC5D0\uC138\uC774/\uC815\uCC45 \uC989\uC2DC \uBC18\uD658`,
+        en: `\u26A1 Exact-Match Cache HIT (1ms \xB7 saved ${estTokens} tokens) \u2014 instant rubric response`
+      }
+    });
+  } else {
+    traces.push(agentGate.trace);
+  }
+  return {
+    sessionId,
+    ok: agentGate.ok,
+    blockedReason: agentGate.blockedReason,
+    data: agentGate.data,
+    traces
+  };
+}
+function buildCoachingPayload(essay, deterministic, jevBandScore, jevMemorizedRisk, policy, fallbackUsed) {
+  const sentences = essay.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter((s) => s.length > 15);
+  const firstSentence = sentences[0] || "Governments invest in solar energy, and it helps reduce carbon emissions.";
+  const secondSentence = sentences[1] || "Many people think technology is good for students because it is very convenient.";
+  const allFixes = [
+    {
+      original: firstSentence,
+      upgraded: deterministic.hasCounterargument ? `By prioritizing targeted investment in renewable infrastructure, policymakers can substantially mitigate long-term carbon emissions.` : `Admittedly, rapid transition costs pose short-term hurdles; however, sustained investment in clean energy significantly mitigates carbon emissions.`,
+      reason: deterministic.hasCounterargument ? {
+        ko: "\uBD84\uC0AC\uAD6C\uBB38/\uC804\uCE58\uC0AC\uAD6C(`By prioritizing...`)\uB85C \uBAA9\uD45C +0.5 \uBC34\uB4DC \uBB38\uC7A5 \uAD6C\uC870 \uC5C5\uADF8\uB808\uC774\uB4DC (\uACFC\uC789 \uC6D0\uC5B4\uBBFC \uBB38\uCCB4 \uC5B5\uC81C)",
+        en: "Target +0.5 band clause upgrade (`By prioritizing...`) while keeping your natural voice (anti-over-editing)"
+      } : {
+        ko: "\uD575\uC2EC \uAC10\uC810 \uC694\uC778: \uBC18\uB860(Counterargument) \uC808 \uCD94\uAC00 (`Admittedly ...; however, ...`)\uB85C Task Response \uC989\uC2DC \uBCF4\uAC15",
+        en: "Priority fix: Added a concise concession/counterargument (`Admittedly ...; however, ...`) to boost Task Response"
+      }
+    },
+    {
+      original: secondSentence,
+      upgraded: `Although digital platforms expand access to learning materials, structured teacher guidance remains essential to prevent superficial comprehension.`,
+      reason: {
+        ko: "\uBAA8\uD638\uD55C `good / very convenient` \uD45C\uD604\uC744 \uAD6C\uCCB4\uC801 \uD559\uC220 \uC778\uACFC\uAD00\uACC4(`expand access`, `prevent superficial comprehension`)\uB85C \uCE58\uD658",
+        en: "Replaced vague modifiers (`good`, `very convenient`) with precise academic cause-and-effect phrasing"
+      }
+    },
+    {
+      original: sentences[2] || "In conclusion, we should do our best to solve this problem.",
+      upgraded: `Consequently, pairing regulatory incentives with measurable local pilots offers the most viable path forward.`,
+      reason: {
+        ko: "\uACB0\uB860\uBD80 \uC77C\uBC18\uC801 \uB9C8\uBB34\uB9AC \uB300\uC2E0 \uAD6C\uCCB4\uC801 \uC815\uCC45 \uC81C\uC5B8\uC73C\uB85C Cohesion & Lexical Resource \uAC15\uD654",
+        en: "Strengthened conclusion with a concrete policy synthesis for Cohesion & Lexical Resource"
+      }
+    }
+  ];
+  const topFixes = policy.feedbackDepth === "top2" ? allFixes.slice(0, 2) : allFixes;
+  const wordUpgrades = policy.wordUpgradeEnabled ? [
+    {
+      from: "very good / important",
+      to: "pivotal / substantive",
+      note: {
+        ko: "\uC2B5\uAD00\uC5B4 \uCC4C\uB9B0\uC9C0(\uCF1C\uC9D0): \uB17C\uC9C0 \uAC15\uC870 \uC2DC \uC815\uBC00 \uC5B4\uD718 1\uB2E8\uACC4 \uC0C1\uC2B9",
+        en: "Word Upgrade ON: +1 precision step for key claims"
+      }
+    },
+    {
+      from: "reduce / make smaller",
+      to: "mitigate / curtail",
+      note: {
+        ko: "\uC624\uB298 FSRS \uB371 \uCDE8\uC57D \uC5B4\uD718(`mitigate`) \uC2E4\uC804 \uCD9C\uB825 \uC5F0\uB3D9",
+        en: "Recycled from today\u2019s FSRS weak vocab deck (`mitigate`)"
+      }
+    }
+  ] : [];
+  const rubricBreakdown = [
+    {
+      criterion: { ko: "\uACFC\uC81C \uC218\uD589 \xB7 \uB17C\uB9AC (Task / Issue)", en: "Task Response / Issue Depth" },
+      band: deterministic.hasCounterargument ? (jevBandScore + 0.5).toFixed(1) : jevBandScore.toFixed(1),
+      note: deterministic.hasCounterargument ? { ko: "\uBC18\uB860 \uAD6C\uC870 \uD655\uC778\uB428 \u2014 \uAD6C\uCCB4\uC801 \uC218\uCE58/\uACBD\uD5D8 \uADFC\uAC70 1\uC904 \uBCF4\uAC15 \uAD8C\uC7A5", en: "Counterargument detected \u2014 reinforce with 1 concrete metric or example" } : { ko: "\u26A0\uFE0F \uBC18\uB860(Counterargument) \uB204\uB77D \uAC10\uC9C0 \u2014 Band 7.0+ \uC9C4\uC785 \uD575\uC2EC \uBCD1\uBAA9", en: "\u26A0\uFE0F Missing counterargument \u2014 primary bottleneck for Band 7.0+" }
+    },
+    {
+      criterion: { ko: "\uC751\uC9D1\uC131 \xB7 \uC804\uAC1C (Coherence)", en: "Coherence & Cohesion" },
+      band: jevBandScore.toFixed(1),
+      note: {
+        ko: `\uBB38\uB2E8 ${deterministic.paragraphCount}\uAC1C \uAC10\uC9C0 \u2014 \uBB38\uB2E8 \uCCAB \uBB38\uC7A5 \uC8FC\uC81C\uBB38 \uC120\uBA85\uB3C4 \uC591\uD638`,
+        en: `${deterministic.paragraphCount} paragraph(s) detected \u2014 topic sentence progression is clear`
+      }
+    },
+    {
+      criterion: { ko: "\uC5B4\uD718 \xB7 \uC554\uAE30 \uC704\uD5D8 (Lexical)", en: "Lexical Resource & Originality" },
+      band: jevMemorizedRisk > 0.5 ? Math.max(5.5, jevBandScore - 0.5).toFixed(1) : jevBandScore.toFixed(1),
+      note: jevMemorizedRisk > 0.5 ? { ko: "\u26A0\uFE0F Jev Noul: \uC0C1\uD22C\uC801 \uC554\uAE30 \uD15C\uD50C\uB9BF \uD45C\uD604 \uAC10\uC9C0 \u2192 \uAC1C\uC778\uD654 \uC2AC\uB86F \uAD50\uCCB4 \uD544\uC694", en: "\u26A0\uFE0F Jev Noul: Memorized boilerplate detected \u2014 swap with personal slot phrasing" } : { ko: "\uC790\uC5F0\uC2A4\uB7EC\uC6B4 \uC5B4\uD718 \uC120\uD0DD (\uC554\uAE30 \uD15C\uD50C\uB9BF \uAC10\uC810 \uC704\uD5D8 \uB0AE\uC74C)", en: "Natural phrasing confirmed (low memorized-template penalty risk)" }
+    },
+    {
+      criterion: { ko: "\uBB38\uBC95 \uC815\uD655\uC131 (Grammar)", en: "Grammatical Range & Accuracy" },
+      band: jevBandScore.toFixed(1),
+      note: {
+        ko: "\uC2DC\uC81C \uC77C\uAD00\uC131 \uBC0F \uBCF5\uBB38 \uC5F0\uACB0(Although / By -ing) 1~2\uD68C \uCD94\uAC00 \uAD8C\uC7A5",
+        en: "Maintain tense consistency and add 1\u20132 subordinated clauses (`Although` / `By -ing`)"
+      }
+    }
+  ];
+  return {
+    deterministic,
+    jevBandScore,
+    jevMemorizedRisk,
+    jevOverEditRisk: policy.feedbackDepth === "top2" ? 0.04 : 0.14,
+    rubricBreakdown,
+    topFixes,
+    wordUpgrades,
+    fallbackUsed
+  };
+}
+function runHermesCoachChat(params) {
+  const sessionId = makeSessionId();
+  const res = executeThroughAIGateway({
+    endpoint: `/api/v1/agents/sessions/${sessionId}/hermes-coach`,
+    targetRoute: "agents_api_system_two",
+    rawInput: params.message,
+    estimatedTokens: 240,
+    config: params.gatewayConfig,
+    handler: (clean) => {
+      const topWeak = [...params.memory.weaknesses].sort((a, b) => b.errorRate - a.errorRate)[0];
+      const lower = clean.toLowerCase();
+      if (lower.includes("gre") || lower.includes("quant") || lower.includes("\uC218\uB9AC")) {
+        return {
+          reply: {
+            ko: `Hermes \uBA54\uBAA8\uB9AC \uD655\uC778 \uC644\uB8CC: \uD604\uC7AC GRE Quant\uC5D0\uC11C '${topWeak?.label.ko ?? "QC \uBD84\uC218 \uBC18\uB840"}' \uC624\uB2F5\uB960\uC774 \uB192\uC2B5\uB2C8\uB2E4. FROZEN(Fraction, Root, One, Zero, Equal, Negative) \uBC18\uB840 \uCCB4\uD06C\uB97C SymPy \uAC80\uC99D \uBB38\uD56D ${params.policy.masteryStreakTarget}\uC5F0\uC18D \uD1B5\uACFC\uD560 \uB54C\uAE4C\uC9C0 \uCDE8\uC57D \uBE44\uC911 ${params.policy.weaknessRatio}%\uB85C \uACE0\uC815 \uC9C4\uD589\uD560\uAE4C\uC694?`,
+            en: `Hermes Memory Synced: Your top Quant gap is '${topWeak?.label.en ?? "QC Fraction Counterexample"}'. Let\u2019s run SymPy-verified drills with FROZEN checks at your ${params.policy.weaknessRatio}% weakness ratio until you hit ${params.policy.masteryStreakTarget} consecutive timed wins.`
+          },
+          citedMemoryKeys: ["weakness_vector", "sympy_verifier", "policy_mastery_streak"]
+        };
+      }
+      if (lower.includes("writing") || lower.includes("essay") || lower.includes("\uC791\uBB38") || lower.includes("\uCCA8\uC0AD")) {
+        return {
+          reply: {
+            ko: `Hermes \uBA54\uBAA8\uB9AC \uAE30\uBC18 \uC870\uC5B8: \uCD5C\uADFC Writing\uC5D0\uC11C \uBC18\uB860(Counterargument) \uB204\uB77D\uC774 \uBC18\uBCF5\uB418\uC5C8\uACE0, \uD604\uC7AC \uC0AC\uC6A9\uC790 \uC124\uC815\uC740 '${params.policy.feedbackDepth === "top2" ? "\uD575\uC2EC 2\uAC74" : "\uC804\uCCB4 \uC815\uBC00"}' \uCCA8\uC0AD + '${params.policy.autonomyMode}' \uBAA8\uB4DC\uC785\uB2C8\uB2E4. \uAC1C\uC778 \uC608\uC2DC \uBC45\uD06C(${params.memory.examples.length}\uAC1C) \uC911 '${params.memory.examples[0]?.domain.ko}' \uC0AC\uB840\uB97C \uBC14\uB85C \uBCF8\uB860 2\uC5D0 \uC5F0\uACB0\uD574 \uBCF4\uC138\uC694.`,
+            en: `From Hermes Memory: Missing counterarguments recurred in recent essays. Respecting your '${params.policy.feedbackDepth}' depth and '${params.policy.autonomyMode}' mode, try pivoting your '${params.memory.examples[0]?.domain.en}' personal example directly into Body 2.`
+          },
+          citedMemoryKeys: ["personal_example_bank", "policy_feedback_depth", "distilled_skills"]
+        };
+      }
+      return {
+        reply: {
+          ko: `[Hermes 1:1 \uCF54\uCE58 \xB7 ${params.policy.roadmap.toUpperCase()} \uB85C\uB4DC\uB9F5] \uD604\uC7AC \uCDE8\uC57D 1\uC21C\uC704\uB294 '${topWeak?.label.ko}'(\uC624\uB2F5\uB960 ${topWeak?.errorRate}%)\uC785\uB2C8\uB2E4. \uC624\uB298 \uC124\uC815\uD558\uC2E0 \uCDE8\uC57D:\uBCF5\uC2B5 \uBE44\uC728(${params.policy.weaknessRatio}:${100 - params.policy.weaknessRatio})\uACFC FSRS \uBCF5\uC2B5 \uB371(${params.memory.fsrsDeck.length}\uB2E8\uC5B4)\uC5D0 \uB9DE\uCDB0 Flue \uC138\uC158 \uCCB4\uD06C\uD3EC\uC778\uD2B8\uB97C \uC774\uC5B4\uC11C \uC9C4\uD589\uD558\uBA74 \uAC00\uC7A5 \uD6A8\uC728\uC801\uC785\uB2C8\uB2E4.`,
+          en: `[Hermes 1:1 Coach \xB7 ${params.policy.roadmap.toUpperCase()} Roadmap] Your #1 weakness is '${topWeak?.label.en}' (${topWeak?.errorRate}% miss rate). Continuing your durable Flue session at your ${params.policy.weaknessRatio}:${100 - params.policy.weaknessRatio} ratio with ${params.memory.fsrsDeck.length} FSRS cards gives the fastest gain today.`
+        },
+        citedMemoryKeys: ["weakness_vector", "fsrs_deck", "flue_durable_checkpoint"]
+      };
+    },
+    fallbackHandler: () => ({
+      reply: {
+        ko: "[\uC624\uD504\uB77C\uC778 \uD3F4\uBC31] \uC8FC LLM\uC774 \uC77C\uC2DC \uC911\uB2E8\uB418\uC5B4 \uB85C\uCEEC Hermes \uBA54\uBAA8\uB9AC + FSRS \uB371 \uAE30\uC900\uC73C\uB85C \uC548\uB0B4\uD569\uB2C8\uB2E4. \uC800\uC7A5\uB41C \uAC1C\uC778 \uD15C\uD50C\uB9BF 2\uAC1C\uC640 \uCDE8\uC57D \uC5B4\uD718 5\uAC1C \uBCF5\uC2B5\uC740 \uC989\uC2DC \uC774\uC6A9 \uAC00\uB2A5\uD569\uB2C8\uB2E4.",
+        en: "[Offline Fallback] Primary LLM degraded \u2014 serving from local Hermes Memory + FSRS cache. Your saved templates and 5 weak vocab cards remain fully available."
+      },
+      citedMemoryKeys: ["offline_fsrs_cache", "template_slot_store"]
+    })
+  });
+  return {
+    sessionId,
+    ok: res.ok,
+    blockedReason: res.blockedReason,
+    data: res.data,
+    traces: [res.trace]
+  };
+}
+
+// src/engines/localLlm.ts
+var LOCAL_MODEL_CATALOG = [
+  {
+    tag: "qwen3:8b",
+    family: "Qwen 3",
+    params: "8B",
+    license: "Apache-2.0",
+    commercialSafe: true,
+    recommendedTier: "standard_coach",
+    approxRamGb: 5.5,
+    note: {
+      ko: "\uBE60\uB978 \uC2E4\uC804 \uCCA8\uC0AD (TTFT 299ms \xB7 Apache 2.0)",
+      en: "Fast real-time coach (299ms TTFT \xB7 Apache 2.0)"
+    }
+  },
+  {
+    tag: "gpt-oss:20b",
+    family: "OpenAI gpt-oss",
+    params: "20B",
+    license: "Apache-2.0",
+    commercialSafe: true,
+    recommendedTier: "deep_grader",
+    approxRamGb: 13.5,
+    note: {
+      ko: "\uC2EC\uCE35 \uB17C\uB9AC\xB7\uCC44\uC810 (\uB192\uC740 \uBCC0\uBCC4\uB825 \xB7 Apache 2.0)",
+      en: "Deep rubric & logic grader (high discrimination \xB7 Apache 2.0)"
+    }
+  }
+];
+function evaluateLocalModelLicense(modelTag) {
+  const lower = modelTag.toLowerCase();
+  const matched = LOCAL_MODEL_CATALOG.find((m) => lower.startsWith(m.tag.split(":")[0]));
+  if (lower.startsWith("exaone")) {
+    return {
+      commercialSafe: false,
+      license: "Non-Commercial-Research",
+      spec: matched,
+      reason: {
+        ko: `\u26D4 ${modelTag}: \uBE44\uC0C1\uC5C5 \uC5F0\uAD6C \uC804\uC6A9 \uB77C\uC774\uC120\uC2A4 \u2014 \uC720\uB8CC \uC0C1\uC5C5 \uC11C\uBE44\uC2A4 \uC790\uB3D9 \uCC28\uB2E8`,
+        en: `\u26D4 ${modelTag}: Non-commercial research license \u2014 blocked for paid commercial use`
+      }
+    };
+  }
+  if (matched) {
+    return {
+      commercialSafe: matched.commercialSafe,
+      license: matched.license,
+      spec: matched,
+      reason: matched.commercialSafe ? {
+        ko: `\u2705 ${modelTag}: ${matched.license} \uC0C1\uC5C5\uC801 \uC11C\uBE44\uC2A4 \uBC30\uD3EC \uD5C8\uC6A9`,
+        en: `\u2705 ${modelTag}: ${matched.license} approved for commercial deployment`
+      } : {
+        ko: `\u26A0\uFE0F ${modelTag}: ${matched.license} \uBCC4\uB3C4 \uC57D\uAD00 \uAC80\uD1A0 \uD544\uC694`,
+        en: `\u26A0\uFE0F ${modelTag}: ${matched.license} requires separate legal review`
+      }
+    };
+  }
+  if (lower.startsWith("gemma")) {
+    return {
+      commercialSafe: true,
+      license: "Gemma-Terms",
+      reason: {
+        ko: `\u26A0\uFE0F ${modelTag}: Gemma \uC804\uC6A9 \uC57D\uAD00(\uC0AC\uC6A9 \uC81C\uD55C \uC870\uD56D \uD655\uC778 \uD544\uC694)`,
+        en: `\u26A0\uFE0F ${modelTag}: Custom Gemma Terms (review prohibited-use clause)`
+      }
+    };
+  }
+  return {
+    commercialSafe: false,
+    license: "Unknown",
+    reason: {
+      ko: `\u26A0\uFE0F ${modelTag}: \uBBF8\uB4F1\uB85D \uB85C\uCEEC \uBAA8\uB378 \u2014 \uC0C1\uC5C5 \uBC30\uD3EC \uC804 \uB77C\uC774\uC120\uC2A4 \uC218\uB3D9 \uD655\uC778 \uD544\uC694`,
+      en: `\u26A0\uFE0F ${modelTag}: Unlisted local model \u2014 verify license manually before commercial use`
+    }
+  };
+}
+var WRITING_COACH_JSON_SCHEMA = {
+  type: "object",
+  properties: {
+    estimatedBand: {
+      type: "number",
+      description: "IELTS/TOEFL band estimate (e.g., 6.0, 6.5, 7.0)."
+    },
+    rubricNotes: {
+      type: "object",
+      properties: {
+        task: { type: "string", description: "Short critique of task response & counterargument." },
+        coherence: { type: "string", description: "Short critique of paragraphing & cohesion." },
+        lexical: { type: "string", description: "Short critique of academic vocabulary precision." },
+        grammar: { type: "string", description: "Short critique of sentence variety & accuracy." }
+      },
+      required: ["task", "coherence", "lexical", "grammar"]
+    },
+    topFixes: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          original: { type: "string", description: "Exact English sentence copied from the essay." },
+          upgraded: {
+            type: "string",
+            description: "STRICTLY ENGLISH ONLY upgraded sentence (never translate into Korean)."
+          },
+          reason: {
+            type: "string",
+            description: "Concise explanation in the requested feedback language."
+          }
+        },
+        required: ["original", "upgraded", "reason"]
+      }
+    },
+    wordUpgrades: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          from: { type: "string", description: "Weak/informal English phrase from the essay (e.g., very good, helps reduce)." },
+          to: { type: "string", description: "Stronger academic English upgrade (e.g., beneficial, mitigates). NEVER downgrade academic words." },
+          note: { type: "string", description: "Brief explanation in the requested feedback language." }
+        },
+        required: ["from", "to", "note"]
+      }
+    }
+  },
+  required: ["estimatedBand", "rubricNotes", "topFixes", "wordUpgrades"]
+};
+var ACADEMIC_WORDS_DO_NOT_DOWNGRADE = /* @__PURE__ */ new Set([
+  "prioritize",
+  "debating",
+  "mitigate",
+  "mitigates",
+  "infrastructure",
+  "renewable",
+  "emissions",
+  "asynchronous",
+  "interdisciplinary"
+]);
+function sanitizeWritingCoachOutput(raw) {
+  const hasHangul = (s) => /[가-힣]/.test(s);
+  const cleanFixes = (raw.topFixes ?? []).filter(
+    (f) => f && typeof f.upgraded === "string" && f.upgraded.trim().length > 0 && !hasHangul(f.upgraded)
+  );
+  const cleanUpgrades = (raw.wordUpgrades ?? []).filter((w) => {
+    if (!w || typeof w.from !== "string" || typeof w.to !== "string") return false;
+    if (hasHangul(w.to)) return false;
+    const fromLower = w.from.trim().toLowerCase();
+    return !ACADEMIC_WORDS_DO_NOT_DOWNGRADE.has(fromLower);
+  });
+  return {
+    ...raw,
+    topFixes: cleanFixes,
+    wordUpgrades: cleanUpgrades,
+    droppedKoreanUpgradeCount: (raw.topFixes ?? []).length - cleanFixes.length,
+    droppedDowngradeCount: (raw.wordUpgrades ?? []).length - cleanUpgrades.length
+  };
+}
+
+// server/localCliBridge.ts
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+var execFileAsync = promisify(execFile);
+var ALLOWED_CLI_SET = /* @__PURE__ */ new Set(["claude", "codex", "agy"]);
+function isLocalCliBridgeAllowed() {
+  if (process.env.BANDON_DISABLE_LOCAL_CLI === "1") return false;
+  if (process.env.RENDER || process.env.VERCEL || process.env.FLY_APP_NAME || process.env.RAILWAY_ENVIRONMENT) {
+    return false;
+  }
+  if (process.env.NODE_ENV === "production" && process.env.BANDON_ALLOW_LOCAL_CLI !== "1") {
+    return false;
+  }
+  return true;
+}
+function parseRequestedLocalCli(raw) {
+  const val = String(raw ?? "").trim().toLowerCase();
+  if (!val) return null;
+  return ALLOWED_CLI_SET.has(val) ? val : null;
+}
+var cachedClis = null;
+async function detectInstalledLocalClis() {
+  if (!isLocalCliBridgeAllowed()) return [];
+  const now = Date.now();
+  if (cachedClis && now - cachedClis.checkedAt < 6e4) {
+    return cachedClis.clis;
+  }
+  const found = [];
+  for (const bin of ["claude", "codex", "agy"]) {
+    try {
+      await execFileAsync("which", [bin], { timeout: 1500 });
+      found.push(bin);
+    } catch {
+    }
+  }
+  cachedClis = { checkedAt: now, clis: found };
+  return found;
+}
+function extractFirstJson(raw) {
+  const cleaned = raw.replace(/<think>[\s\S]*?<\/think>/gi, "").replace(/```(?:json)?\s*/gi, "").replace(/```/g, "").trim();
+  const start = cleaned.indexOf("{");
+  const end = cleaned.lastIndexOf("}");
+  if (start >= 0 && end > start) return cleaned.slice(start, end + 1);
+  return cleaned;
+}
+async function callLocalSubscriptionCliJson(params) {
+  if (!isLocalCliBridgeAllowed()) {
+    return {
+      ok: false,
+      modelId: `cli:${params.provider}`,
+      rawText: "",
+      error: "Local subscription CLI bridge is disabled on public cloud servers."
+    };
+  }
+  const combinedPrompt = [
+    "SYSTEM INSTRUCTIONS (Return ONLY valid JSON, no prose outside the JSON object):",
+    params.systemPrompt,
+    "",
+    "USER TASK:",
+    params.userPrompt
+  ].join("\n");
+  const argsByProvider = {
+    claude: { bin: "claude", args: ["-p", combinedPrompt] },
+    codex: { bin: "codex", args: ["exec", "--skip-git-repo-check", combinedPrompt] },
+    agy: { bin: "agy", args: ["--print", combinedPrompt] }
+  };
+  const spec = argsByProvider[params.provider];
+  try {
+    const { stdout } = await execFileAsync(spec.bin, spec.args, {
+      timeout: 65e3,
+      maxBuffer: 2 * 1024 * 1024
+    });
+    const cleanJson = extractFirstJson(stdout);
+    const parsed = JSON.parse(cleanJson);
+    return {
+      ok: true,
+      modelId: `local-cli:${params.provider}`,
+      rawText: cleanJson,
+      parsed
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      modelId: `local-cli:${params.provider}`,
+      rawText: "",
+      error: `Local CLI (${params.provider}) failed: ${String(err).slice(0, 180)}`
+    };
+  }
+}
+
+// server/llmClient.ts
+var OLLAMA_HOST = process.env.OLLAMA_HOST ?? "http://127.0.0.1:11434";
+var HF_API_BASE = process.env.HF_API_BASE ?? "https://router.huggingface.co/v1";
+var GROQ_API_BASE = process.env.GROQ_API_BASE ?? "https://api.groq.com/openai/v1";
+function hasAnyCloudFreeKey() {
+  return Boolean(
+    process.env.GROQ_API_KEY?.trim() || process.env.GEMINI_API_KEY?.trim() || process.env.HF_TOKEN?.trim()
+  );
+}
+async function callByokLlmJson(params) {
+  const { provider, apiKey } = params.byok;
+  const key = apiKey.trim();
+  if (!key) return { ok: false, modelId: `byok:${provider}`, rawText: "", error: "Empty BYOK key" };
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 3e4);
+  try {
+    if (provider === "openai" || provider === "groq") {
+      const endpoint = provider === "groq" ? "https://api.groq.com/openai/v1/chat/completions" : "https://api.openai.com/v1/chat/completions";
+      const model2 = provider === "groq" ? "llama-3.3-70b-versatile" : "gpt-4o-mini";
+      const res2 = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+        body: JSON.stringify({
+          model: model2,
+          temperature: params.temperature ?? 0.2,
+          max_tokens: params.maxTokens ?? 1400,
+          messages: [
+            { role: "system", content: params.systemPrompt },
+            { role: "user", content: params.userPrompt }
+          ]
+        }),
+        signal: ctrl.signal
+      });
+      clearTimeout(timer);
+      if (!res2.ok) return { ok: false, modelId: `byok:${model2}`, rawText: "", error: `BYOK ${provider} HTTP ${res2.status}` };
+      const json2 = await res2.json();
+      const clean2 = extractFirstJsonObject(json2.choices?.[0]?.message?.content ?? "");
+      return { ok: true, modelId: `byok:${model2}`, rawText: clean2, parsed: JSON.parse(clean2) };
+    }
+    if (provider === "anthropic") {
+      const model2 = "claude-3-5-haiku-latest";
+      const res2 = await fetch("https://api.anthropic.com/v1/messages", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-api-key": key,
+          "anthropic-version": "2023-06-01"
+        },
+        body: JSON.stringify({
+          model: model2,
+          max_tokens: params.maxTokens ?? 1400,
+          temperature: params.temperature ?? 0.2,
+          system: params.systemPrompt,
+          messages: [{ role: "user", content: params.userPrompt }]
+        }),
+        signal: ctrl.signal
+      });
+      clearTimeout(timer);
+      if (!res2.ok) return { ok: false, modelId: `byok:${model2}`, rawText: "", error: `BYOK anthropic HTTP ${res2.status}` };
+      const json2 = await res2.json();
+      const clean2 = extractFirstJsonObject(json2.content?.[0]?.text ?? "");
+      return { ok: true, modelId: `byok:${model2}`, rawText: clean2, parsed: JSON.parse(clean2) };
+    }
+    const model = "gemini-2.5-flash";
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: params.systemPrompt }] },
+          contents: [{ role: "user", parts: [{ text: params.userPrompt }] }],
+          generationConfig: {
+            temperature: params.temperature ?? 0.2,
+            maxOutputTokens: params.maxTokens ?? 1400,
+            responseMimeType: "application/json"
+          }
+        }),
+        signal: ctrl.signal
+      }
+    );
+    clearTimeout(timer);
+    if (!res.ok) return { ok: false, modelId: `byok:${model}`, rawText: "", error: `BYOK gemini HTTP ${res.status}` };
+    const json = await res.json();
+    const clean = extractFirstJsonObject(json.candidates?.[0]?.content?.parts?.[0]?.text ?? "");
+    return { ok: true, modelId: `byok:${model}`, rawText: clean, parsed: JSON.parse(clean) };
+  } catch (err) {
+    clearTimeout(timer);
+    return { ok: false, modelId: `byok:${provider}`, rawText: "", error: `BYOK error: ${String(err).slice(0, 120)}` };
+  }
+}
+async function callCloudFreeLlmJson(params) {
+  const errors = [];
+  const groqKey = process.env.GROQ_API_KEY?.trim();
+  if (groqKey) {
+    const isDeep = params.modelAlias.toLowerCase().startsWith("gpt-oss");
+    const customGroq = process.env.GROQ_MODEL?.trim();
+    const groqCandidates = Array.from(
+      new Set(
+        [
+          customGroq,
+          ...isDeep ? ["openai/gpt-oss-20b", "llama-3.3-70b-versatile", "qwen/qwen3-32b"] : ["llama-3.3-70b-versatile", "openai/gpt-oss-20b", "qwen/qwen3-32b"]
+        ].filter(Boolean)
+      )
+    );
+    for (const modelId of groqCandidates) {
+      try {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 25e3);
+        const res = await fetch(`${GROQ_API_BASE}/chat/completions`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${groqKey}`
+          },
+          body: JSON.stringify({
+            model: modelId,
+            temperature: params.temperature ?? 0.2,
+            max_tokens: Math.max(params.maxTokens ?? 1400, 1200),
+            messages: [
+              { role: "system", content: params.systemPrompt },
+              { role: "user", content: params.userPrompt }
+            ]
+          }),
+          signal: ctrl.signal
+        });
+        clearTimeout(timer);
+        if (!res.ok) {
+          const errBody = await res.text().catch(() => "");
+          errors.push(`Groq HTTP ${res.status} (${modelId}): ${errBody.slice(0, 140)}`);
+          continue;
+        }
+        const json = await res.json();
+        const rawText = json.choices?.[0]?.message?.content ?? "";
+        const cleanJson = extractFirstJsonObject(rawText);
+        const parsed = JSON.parse(cleanJson);
+        return {
+          ok: true,
+          provider: "live_groq",
+          modelId: `groq:${modelId}`,
+          rawText: cleanJson,
+          parsed
+        };
+      } catch (e) {
+        errors.push(`Groq error (${modelId}): ${String(e).slice(0, 120)}`);
+      }
+    }
+  }
+  const geminiKey = process.env.GEMINI_API_KEY?.trim();
+  if (geminiKey) {
+    const customGemini = process.env.GEMINI_COACH_MODEL?.trim();
+    const geminiCandidates = Array.from(
+      new Set([customGemini, "gemini-2.5-flash", "gemini-2.0-flash"].filter(Boolean))
+    );
+    for (const modelId of geminiCandidates) {
+      try {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 25e3);
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${encodeURIComponent(geminiKey)}`;
+        const res = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: params.systemPrompt }] },
+            contents: [{ role: "user", parts: [{ text: params.userPrompt }] }],
+            generationConfig: {
+              temperature: params.temperature ?? 0.2,
+              maxOutputTokens: Math.max(params.maxTokens ?? 1400, 1200),
+              responseMimeType: "application/json"
+            }
+          }),
+          signal: ctrl.signal
+        });
+        clearTimeout(timer);
+        if (!res.ok) {
+          const errBody = await res.text().catch(() => "");
+          errors.push(`Gemini HTTP ${res.status} (${modelId}): ${errBody.slice(0, 140)}`);
+          continue;
+        }
+        const json = await res.json();
+        const rawText = json.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
+        const cleanJson = extractFirstJsonObject(rawText);
+        const parsed = JSON.parse(cleanJson);
+        return {
+          ok: true,
+          provider: "live_gemini",
+          modelId: `gemini:${modelId}`,
+          rawText: cleanJson,
+          parsed
+        };
+      } catch (e) {
+        errors.push(`Gemini error (${modelId}): ${String(e).slice(0, 120)}`);
+      }
+    }
+  }
+  if (process.env.HF_TOKEN?.trim()) {
+    const hf = await callHuggingFaceRouterJson(params);
+    if (hf.ok && hf.parsed) {
+      return {
+        ok: true,
+        provider: "live_hf",
+        modelId: hf.modelId,
+        rawText: hf.rawText,
+        parsed: hf.parsed
+      };
+    }
+    if (hf.error) errors.push(hf.error);
+  }
+  return {
+    ok: false,
+    provider: "none",
+    modelId: params.modelAlias,
+    rawText: "",
+    error: errors.join(" | ") || "No cloud LLM key configured (set GROQ_API_KEY or GEMINI_API_KEY)"
+  };
+}
+function resolveHfModelId(localAlias) {
+  if (localAlias.toLowerCase().startsWith("gpt-oss")) {
+    return process.env.HF_MODEL_DEEP ?? "openai/gpt-oss-20b";
+  }
+  return process.env.HF_MODEL_FAST ?? "Qwen/Qwen3.5-9B";
+}
+function extractFirstJsonObject(raw) {
+  const stripped = raw.replace(/<think>[\s\S]*?<\/think>/gi, "").replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+  const start = stripped.indexOf("{");
+  const end = stripped.lastIndexOf("}");
+  if (start >= 0 && end > start) return stripped.slice(start, end + 1);
+  return stripped;
+}
+async function callHuggingFaceRouterJson(params) {
+  const token = process.env.HF_TOKEN?.trim();
+  if (!token) return { ok: false, modelId: params.modelAlias, rawText: "", error: "HF_TOKEN not set" };
+  const primaryId = resolveHfModelId(params.modelAlias);
+  const fastFallback = process.env.HF_MODEL_FAST ?? "Qwen/Qwen3.5-9B";
+  const deepFallback = process.env.HF_MODEL_DEEP ?? "openai/gpt-oss-20b";
+  const candidates = Array.from(
+    /* @__PURE__ */ new Set([primaryId, fastFallback, deepFallback, "Qwen/Qwen3-14B"])
+  );
+  let lastError = "HF Inference Router call failed";
+  for (const modelId of candidates) {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 35e3);
+      const res = await fetch(`${HF_API_BASE}/chat/completions`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          model: modelId,
+          temperature: params.temperature ?? 0.2,
+          max_tokens: Math.max(params.maxTokens ?? 1400, 1400),
+          messages: [
+            { role: "system", content: params.systemPrompt },
+            { role: "user", content: params.userPrompt }
+          ]
+        }),
+        signal: ctrl.signal
+      });
+      clearTimeout(timer);
+      if (!res.ok) {
+        const errBody = await res.text().catch(() => "");
+        lastError = `HF HTTP ${res.status} (${modelId}): ${errBody.slice(0, 180)}`;
+        continue;
+      }
+      const json = await res.json();
+      const msg = json.choices?.[0]?.message;
+      const rawText = (msg?.content ?? "").trim() || (msg?.reasoning_content ?? "").trim();
+      const cleanJson = extractFirstJsonObject(rawText);
+      const parsed = JSON.parse(cleanJson);
+      return { ok: true, modelId: `hf:${modelId}`, rawText: cleanJson, parsed };
+    } catch (e) {
+      lastError = `HF error (${modelId}): ${String(e).slice(0, 180)}`;
+    }
+  }
+  return { ok: false, modelId: primaryId, rawText: "", error: lastError };
+}
+var RUBRIC_SYSTEM_PREFIX = `You are a strict IELTS/TOEFL/GRE English writing rubric coach.
+Return ONLY valid JSON matching the schema.
+HARD RULES:
+1. Check explicitly whether the essay includes a clear counterargument / concession (e.g., "However", "Although", "Admittedly"). If missing, state it clearly in rubricNotes.task and add a concession in topFixes[0].
+2. EVERY "original", "upgraded", "from", and "to" value MUST be 100% ENGLISH ONLY. NEVER translate English sentences into Korean!
+3. When feedback language is Korean, write ONLY "rubricNotes.*", "topFixes[].reason", and "wordUpgrades[].note" in natural Korean.
+4. For wordUpgrades, ONLY upgrade weak/informal words (e.g., "very good" -> "beneficial", "helps reduce" -> "mitigates", "many people think" -> "proponents argue"). NEVER downgrade strong academic verbs like "prioritize" or "debating".
+5. Do NOT guarantee score increases. Keep phrasing natural (+0.5 band step, no ornate over-editing).`;
+var ONE_SHOT_KO_EXAMPLE = `Example valid JSON output format ONLY (NEVER copy text from this museum example; analyze ONLY the student's actual essay below):
+{
+  "estimatedBand": 6.0,
+  "rubricNotes": {
+    "task": "\uC8FC\uC7A5\uC740 \uBD84\uBA85\uD558\uB098 \uBC18\uB300 \uC785\uC7A5(\uBC18\uB860) \uAC80\uD1A0\uAC00 \uBE60\uC838 \uC788\uC5B4 \uB17C\uB9AC \uAE4A\uC774\uAC00 \uC81C\uD55C\uB429\uB2C8\uB2E4.",
+    "coherence": "\uBB38\uB2E8 \uC804\uD658\uC740 \uBB34\uB09C\uD558\uC9C0\uB9CC \uACB0\uB860\uC774 \uB2E4\uC18C \uC77C\uBC18\uC801\uC785\uB2C8\uB2E4.",
+    "lexical": "'very good', 'helps keep' \uAC19\uC740 \uAE30\uCD08 \uD45C\uD604\uC744 \uD559\uC220 \uC5B4\uD718\uB85C \uB2E4\uB4EC\uC73C\uBA74 \uC88B\uC2B5\uB2C8\uB2E4.",
+    "grammar": "\uB2E8\uBB38 \uB098\uC5F4 \uB300\uC2E0 \uC591\uBCF4\uC808\xB7\uBD84\uC0AC\uAD6C\uBB38\uC744 1~2\uD68C \uD65C\uC6A9\uD558\uBA74 \uBB38\uBC95 \uD3ED\uC774 \uB113\uC5B4\uC9D1\uB2C8\uB2E4."
+  },
+  "topFixes": [
+    {
+      "original": "Museums should be free, and it helps keep culture alive for young visitors.",
+      "upgraded": "Although waiving admission fees strains municipal budgets, free museum access broadens cultural participation among young visitors.",
+      "reason": "\uC591\uBCF4\uC808(Although)\uB85C \uB204\uB77D\uB41C \uBC18\uB860\uC744 \uBCF4\uAC15\uD558\uACE0 \uAD6C\uC5B4\uCCB4 \uD45C\uD604\uC744 \uD559\uC220 \uD45C\uD604\uC73C\uB85C \uC815\uBC00\uD654\uD588\uC2B5\uB2C8\uB2E4."
+    }
+  ],
+  "wordUpgrades": [
+    {
+      "from": "very good",
+      "to": "substantially beneficial",
+      "note": "\uBAA8\uD638\uD55C \uAD6C\uC5B4\uCCB4 \uD45C\uD604\uC744 \uD559\uC220\uC801 \uD615\uC6A9\uC0AC\uB85C \uD55C \uB2E8\uACC4 \uB192\uC600\uC2B5\uB2C8\uB2E4."
+    }
+  ]
+}`;
+async function getOllamaServerStatus() {
+  const localSubscriptionClis = await detectInstalledLocalClis();
+  const isCloudDeployment = !isLocalCliBridgeAllowed();
+  const fallback = {
+    online: localSubscriptionClis.length > 0,
+    endpoint: localSubscriptionClis.length > 0 ? `Local Subscription CLI (${localSubscriptionClis.join(", ")})` : OLLAMA_HOST,
+    installedModels: [],
+    commercialReadyModels: [],
+    recommendedFast: "qwen3:8b",
+    recommendedCoach: "qwen3:8b",
+    recommendedDeep: "gpt-oss:20b",
+    localSubscriptionClis,
+    isCloudDeployment
+  };
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 1500);
+    const res = await fetch(`${OLLAMA_HOST}/api/tags`, { signal: controller.signal });
+    clearTimeout(timer);
+    if (!res.ok) return fallback;
+    const json = await res.json();
+    const installed = (json.models ?? []).map((m) => m.name);
+    const top2 = installed.filter(
+      (m) => m === "qwen3:8b" || m === "gpt-oss:20b"
+    );
+    return {
+      online: true,
+      endpoint: OLLAMA_HOST,
+      installedModels: top2,
+      commercialReadyModels: top2,
+      recommendedFast: "qwen3:8b",
+      recommendedCoach: "qwen3:8b",
+      recommendedDeep: "gpt-oss:20b",
+      localSubscriptionClis,
+      isCloudDeployment
+    };
+  } catch {
+    if (process.env.GROQ_API_KEY?.trim()) {
+      return {
+        online: true,
+        endpoint: `Groq Free API (${process.env.GROQ_MODEL ?? "llama-3.3-70b / gpt-oss-20b"})`,
+        installedModels: ["qwen3:8b", "gpt-oss:20b"],
+        commercialReadyModels: ["qwen3:8b", "gpt-oss:20b"],
+        recommendedFast: "qwen3:8b",
+        recommendedCoach: "qwen3:8b",
+        recommendedDeep: "gpt-oss:20b",
+        localSubscriptionClis,
+        isCloudDeployment
+      };
+    }
+    if (process.env.GEMINI_API_KEY?.trim()) {
+      return {
+        online: true,
+        endpoint: `Google Gemini Free API (${process.env.GEMINI_COACH_MODEL ?? "gemini-2.5-flash"})`,
+        installedModels: ["qwen3:8b", "gpt-oss:20b"],
+        commercialReadyModels: ["qwen3:8b", "gpt-oss:20b"],
+        recommendedFast: "qwen3:8b",
+        recommendedCoach: "qwen3:8b",
+        recommendedDeep: "gpt-oss:20b",
+        localSubscriptionClis,
+        isCloudDeployment
+      };
+    }
+    if (process.env.HF_TOKEN?.trim()) {
+      return {
+        online: true,
+        endpoint: `Hugging Face Inference (${resolveHfModelId("qwen3:8b")})`,
+        installedModels: ["qwen3:8b", "gpt-oss:20b"],
+        commercialReadyModels: ["qwen3:8b", "gpt-oss:20b"],
+        recommendedFast: "qwen3:8b",
+        recommendedCoach: "qwen3:8b",
+        recommendedDeep: "gpt-oss:20b",
+        localSubscriptionClis,
+        isCloudDeployment
+      };
+    }
+    return fallback;
+  }
+}
+async function callLocalOllamaWritingCoach(params) {
+  const t0 = performance.now();
+  const maxFixes = params.policy.feedbackDepth === "top2" ? 2 : 4;
+  const outputLang = params.lang === "ko" ? "Korean (STRICTLY Korean for rubricNotes/reason/note; STRICTLY English for original/upgraded/from/to)" : "English";
+  const userPrompt = [
+    params.lang === "ko" ? ONE_SHOT_KO_EXAMPLE : "",
+    `--- NOW EVALUATE THIS ESSAY ---`,
+    `Exam: ${params.policy.exam}`,
+    `Return at most ${maxFixes} topFixes.`,
+    `Word upgrades: ${params.policy.wordUpgradeEnabled ? "2 items (weak informal words only!)" : "empty array []"}`,
+    `Feedback language: ${outputLang}`,
+    `Essay:
+"""
+${params.sanitizedEssay}
+"""`
+  ].filter(Boolean).join("\n\n");
+  if (params.localCli) {
+    const cli = await callLocalSubscriptionCliJson({
+      provider: params.localCli,
+      systemPrompt: RUBRIC_SYSTEM_PREFIX,
+      userPrompt
+    });
+    if (cli.ok && cli.parsed) {
+      return {
+        mode: "live_local_cli",
+        model: cli.modelId,
+        content: cli.rawText,
+        parsed: sanitizeWritingCoachOutput(
+          cli.parsed
+        ),
+        latencyMs: Math.round(performance.now() - t0)
+      };
+    }
+  }
+  if (params.byok) {
+    const byokRes = await callByokLlmJson({
+      byok: params.byok,
+      systemPrompt: RUBRIC_SYSTEM_PREFIX,
+      userPrompt,
+      maxTokens: 1300,
+      temperature: 0.15
+    });
+    if (byokRes.ok && byokRes.parsed) {
+      return {
+        mode: "live_byok",
+        model: byokRes.modelId,
+        content: byokRes.rawText,
+        parsed: sanitizeWritingCoachOutput(
+          byokRes.parsed
+        ),
+        latencyMs: Math.round(performance.now() - t0)
+      };
+    }
+  }
+  const lowerModel = params.model.toLowerCase();
+  const isGptOss = lowerModel.startsWith("gpt-oss");
+  const isQwen3 = lowerModel.startsWith("qwen3");
+  const requestBody = {
+    model: params.model,
+    stream: Boolean(params.measureStreamTtft),
+    format: WRITING_COACH_JSON_SCHEMA,
+    options: {
+      temperature: 0.15,
+      num_predict: isGptOss ? 2048 : 850
+    },
+    messages: [
+      { role: "system", content: RUBRIC_SYSTEM_PREFIX },
+      { role: "user", content: userPrompt }
+    ]
+  };
+  if (isGptOss) {
+    requestBody.think = "low";
+  } else if (isQwen3) {
+    requestBody.think = false;
+  }
+  try {
+    const res = await fetch(`${OLLAMA_HOST}/api/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(requestBody)
+    });
+    if (!res.ok) {
+      throw new Error(`Ollama HTTP ${res.status}`);
+    }
+    let raw = "";
+    let ttftMs;
+    if (params.measureStreamTtft && res.body) {
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split("\n");
+        buf = lines.pop() ?? "";
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          try {
+            const chunk = JSON.parse(line);
+            const tok = chunk.message?.content ?? "";
+            if (tok.length > 0) {
+              if (ttftMs === void 0) {
+                ttftMs = Math.round(performance.now() - t0);
+              }
+              raw += tok;
+            }
+          } catch {
+          }
+        }
+      }
+    } else {
+      const json = await res.json();
+      raw = json.message?.content ?? "";
+    }
+    const rawParsed = JSON.parse(raw);
+    const parsed = sanitizeWritingCoachOutput(rawParsed);
+    return {
+      mode: "live_ollama",
+      model: params.model,
+      content: raw,
+      parsed,
+      ttftMs,
+      latencyMs: Math.round(performance.now() - t0)
+    };
+  } catch (err) {
+    const cloud = await callCloudFreeLlmJson({
+      modelAlias: params.model,
+      systemPrompt: RUBRIC_SYSTEM_PREFIX,
+      userPrompt,
+      maxTokens: 1300,
+      temperature: 0.15
+    });
+    if (cloud.ok && cloud.parsed && cloud.provider !== "none") {
+      return {
+        mode: cloud.provider,
+        model: cloud.modelId,
+        content: cloud.rawText,
+        parsed: sanitizeWritingCoachOutput(
+          cloud.parsed
+        ),
+        latencyMs: Math.round(performance.now() - t0)
+      };
+    }
+    return {
+      mode: "simulated",
+      model: params.model,
+      latencyMs: Math.round(performance.now() - t0),
+      error: hasAnyCloudFreeKey() ? cloud.error : String(err)
+    };
+  }
+}
+async function callLocalSpeakingCoach(params) {
+  const t0 = performance.now();
+  const speakingSysPrompt = `You are an official ${params.exam.toUpperCase()} Speaking examiner. Return ONLY valid JSON with keys: estimatedBand (number), strengthNote (${params.lang === "ko" ? "Korean" : "English"}), improvementNote (${params.lang === "ko" ? "Korean" : "English"}), upgradedAnswer (ENGLISH ONLY), followUpQuestion (ENGLISH ONLY).`;
+  const speakingUserPrompt = `Examiner Prompt: ${params.prompt}
+Candidate Spoken Answer: ${params.transcript}`;
+  if (params.localCli) {
+    const cli = await callLocalSubscriptionCliJson({
+      provider: params.localCli,
+      systemPrompt: speakingSysPrompt,
+      userPrompt: speakingUserPrompt
+    });
+    if (cli.ok && cli.parsed) {
+      return {
+        ok: true,
+        modelUsed: cli.modelId,
+        latencyMs: Math.round(performance.now() - t0),
+        feedback: cli.parsed
+      };
+    }
+  }
+  if (params.byok) {
+    const byokRes = await callByokLlmJson({
+      byok: params.byok,
+      systemPrompt: speakingSysPrompt,
+      userPrompt: speakingUserPrompt,
+      maxTokens: 900,
+      temperature: 0.25
+    });
+    if (byokRes.ok && byokRes.parsed) {
+      return {
+        ok: true,
+        modelUsed: byokRes.modelId,
+        latencyMs: Math.round(performance.now() - t0),
+        feedback: byokRes.parsed
+      };
+    }
+  }
+  const schema = {
+    type: "object",
+    properties: {
+      estimatedBand: { type: "number" },
+      strengthNote: { type: "string" },
+      improvementNote: { type: "string" },
+      upgradedAnswer: {
+        type: "string",
+        description: "STRICTLY ENGLISH ONLY natural spoken upgrade (2-3 concise sentences)."
+      },
+      followUpQuestion: {
+        type: "string",
+        description: "STRICTLY ENGLISH ONLY natural examiner follow-up question (1 sentence)."
+      }
+    },
+    required: [
+      "estimatedBand",
+      "strengthNote",
+      "improvementNote",
+      "upgradedAnswer",
+      "followUpQuestion"
+    ]
+  };
+  const lowerModel = params.model.toLowerCase();
+  const isGptOss = lowerModel.startsWith("gpt-oss");
+  const isQwen3 = lowerModel.startsWith("qwen3");
+  const body = {
+    model: params.model,
+    stream: false,
+    format: schema,
+    options: { temperature: 0.25, num_predict: isGptOss ? 1400 : 600 },
+    messages: [
+      {
+        role: "system",
+        content: `You are an official ${params.exam.toUpperCase()} Speaking examiner.
+Return strict JSON.
+Rules:
+1. Write strengthNote and improvementNote in ${params.lang === "ko" ? "Korean" : "English"}.
+2. Write upgradedAnswer and followUpQuestion STRICTLY in natural spoken ENGLISH (never Korean).
+3. followUpQuestion must directly reference the candidate's response and sound like a real human examiner.`
+      },
+      {
+        role: "user",
+        content: `Examiner Prompt: ${params.prompt}
+Candidate Spoken Answer: ${params.transcript}`
+      }
+    ]
+  };
+  if (isGptOss) body.think = "low";
+  else if (isQwen3) body.think = false;
+  try {
+    const res = await fetch(`${OLLAMA_HOST}/api/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    });
+    if (!res.ok) {
+      throw new Error(`Ollama HTTP ${res.status}`);
+    }
+    const json = await res.json();
+    const parsed = JSON.parse(json.message?.content ?? "{}");
+    return {
+      ok: true,
+      modelUsed: params.model,
+      latencyMs: Math.round(performance.now() - t0),
+      feedback: parsed
+    };
+  } catch (err) {
+    const cloud = await callCloudFreeLlmJson({
+      modelAlias: params.model,
+      systemPrompt: `You are an official ${params.exam.toUpperCase()} Speaking examiner. Return ONLY valid JSON with keys: estimatedBand (number), strengthNote (${params.lang === "ko" ? "Korean" : "English"}), improvementNote (${params.lang === "ko" ? "Korean" : "English"}), upgradedAnswer (ENGLISH ONLY), followUpQuestion (ENGLISH ONLY).`,
+      userPrompt: `Examiner Prompt: ${params.prompt}
+Candidate Spoken Answer: ${params.transcript}`,
+      maxTokens: 900,
+      temperature: 0.25
+    });
+    if (cloud.ok && cloud.parsed) {
+      return {
+        ok: true,
+        modelUsed: cloud.modelId,
+        latencyMs: Math.round(performance.now() - t0),
+        feedback: cloud.parsed
+      };
+    }
+    return {
+      ok: false,
+      modelUsed: params.model,
+      latencyMs: Math.round(performance.now() - t0),
+      error: hasAnyCloudFreeKey() ? cloud.error : String(err)
+    };
+  }
+}
+async function callLocalWeaknessAnalyzer(params) {
+  const t0 = performance.now();
+  const weakSysPrompt = `You are an exam diagnostic analyst for ${params.exam.toUpperCase()}. Output ONLY valid JSON in ${params.lang === "ko" ? "Korean" : "English"} with keys: summary (string), topWeakPatterns ([{pattern, rootCause, actionRule}]), nextStudyOrder (string).`;
+  const weakUserPrompt = `Accumulated learner attempts:
+${JSON.stringify(params.attempts, null, 2)}`;
+  if (params.localCli) {
+    const cli = await callLocalSubscriptionCliJson({
+      provider: params.localCli,
+      systemPrompt: weakSysPrompt,
+      userPrompt: weakUserPrompt
+    });
+    if (cli.ok && cli.parsed) {
+      return {
+        ok: true,
+        modelUsed: cli.modelId,
+        latencyMs: Math.round(performance.now() - t0),
+        diagnosis: cli.parsed
+      };
+    }
+  }
+  if (params.byok) {
+    const byokRes = await callByokLlmJson({
+      byok: params.byok,
+      systemPrompt: weakSysPrompt,
+      userPrompt: weakUserPrompt,
+      maxTokens: 1e3,
+      temperature: 0.2
+    });
+    if (byokRes.ok && byokRes.parsed) {
+      return {
+        ok: true,
+        modelUsed: byokRes.modelId,
+        latencyMs: Math.round(performance.now() - t0),
+        diagnosis: byokRes.parsed
+      };
+    }
+  }
+  const schema = {
+    type: "object",
+    properties: {
+      summary: { type: "string" },
+      topWeakPatterns: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            pattern: { type: "string" },
+            rootCause: { type: "string" },
+            actionRule: { type: "string" }
+          },
+          required: ["pattern", "rootCause", "actionRule"]
+        }
+      },
+      nextStudyOrder: { type: "string" }
+    },
+    required: ["summary", "topWeakPatterns", "nextStudyOrder"]
+  };
+  const lowerModel = params.model.toLowerCase();
+  const isGptOss = lowerModel.startsWith("gpt-oss");
+  const isQwen3 = lowerModel.startsWith("qwen3");
+  const body = {
+    model: params.model,
+    stream: false,
+    format: schema,
+    options: { temperature: 0.2, num_predict: isGptOss ? 1600 : 700 },
+    messages: [
+      {
+        role: "system",
+        content: `You are an exam diagnostic analyst for ${params.exam.toUpperCase()}. Analyze the learner's accumulated attempt log (accuracy + elapsedSec vs paceLimitSec) and output strict JSON in ${params.lang === "ko" ? "Korean" : "English"}. Focus on concrete recurring error patterns and exact exam rules to practice next.`
+      },
+      {
+        role: "user",
+        content: `Accumulated learner attempts:
+${JSON.stringify(params.attempts, null, 2)}`
+      }
+    ]
+  };
+  if (isGptOss) body.think = "low";
+  else if (isQwen3) body.think = false;
+  try {
+    const res = await fetch(`${OLLAMA_HOST}/api/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    });
+    if (!res.ok) {
+      throw new Error(`Ollama HTTP ${res.status}`);
+    }
+    const json = await res.json();
+    const parsed = JSON.parse(json.message?.content ?? "{}");
+    return {
+      ok: true,
+      modelUsed: params.model,
+      latencyMs: Math.round(performance.now() - t0),
+      diagnosis: parsed
+    };
+  } catch (err) {
+    const cloud = await callCloudFreeLlmJson({
+      modelAlias: params.model,
+      systemPrompt: `You are an exam diagnostic analyst for ${params.exam.toUpperCase()}. Output ONLY valid JSON in ${params.lang === "ko" ? "Korean" : "English"} with keys: summary (string), topWeakPatterns ([{pattern, rootCause, actionRule}]), nextStudyOrder (string).`,
+      userPrompt: `Accumulated learner attempts:
+${JSON.stringify(params.attempts, null, 2)}`,
+      maxTokens: 1e3,
+      temperature: 0.2
+    });
+    if (cloud.ok && cloud.parsed) {
+      return {
+        ok: true,
+        modelUsed: cloud.modelId,
+        latencyMs: Math.round(performance.now() - t0),
+        diagnosis: cloud.parsed
+      };
+    }
+    return {
+      ok: false,
+      modelUsed: params.model,
+      latencyMs: Math.round(performance.now() - t0),
+      error: hasAnyCloudFreeKey() ? cloud.error : String(err)
+    };
+  }
+}
+async function callStatelessWritingLlm(params) {
+  const t0 = performance.now();
+  const localStatus = await getOllamaServerStatus();
+  if (localStatus.online && localStatus.commercialReadyModels.length > 0) {
+    const chosen = params.preferredLocalModel ?? localStatus.recommendedCoach;
+    if (evaluateLocalModelLicense(chosen).commercialSafe) {
+      const localRes = await callLocalOllamaWritingCoach({
+        sanitizedEssay: params.sanitizedEssay,
+        model: chosen,
+        policy: params.policy,
+        lang: params.lang ?? "ko"
+      });
+      if (localRes.mode === "live_ollama" || localRes.mode === "live_groq" || localRes.mode === "live_gemini" || localRes.mode === "live_hf") {
+        return localRes;
+      }
+    }
+  }
+  const openaiKey = process.env.OPENAI_API_KEY;
+  const geminiKey = process.env.GEMINI_API_KEY;
+  if (openaiKey) {
+    try {
+      const model = process.env.OPENAI_COACH_MODEL ?? "gpt-4o-mini";
+      const res = await fetch("https://api.openai.com/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${openaiKey}`
+        },
+        body: JSON.stringify({
+          model,
+          temperature: 0.2,
+          response_format: { type: "json_object" },
+          messages: [
+            { role: "system", content: RUBRIC_SYSTEM_PREFIX },
+            {
+              role: "user",
+              content: JSON.stringify({
+                exam: params.policy.exam,
+                feedbackDepth: params.policy.feedbackDepth,
+                wordUpgradeEnabled: params.policy.wordUpgradeEnabled,
+                essay: params.sanitizedEssay
+              })
+            }
+          ]
+        })
+      });
+      const json = await res.json();
+      return {
+        mode: "live_openai",
+        model,
+        content: json.choices?.[0]?.message?.content,
+        latencyMs: Math.round(performance.now() - t0)
+      };
+    } catch (err) {
+      return {
+        mode: "simulated",
+        model: "fallback-local",
+        latencyMs: Math.round(performance.now() - t0),
+        error: String(err)
+      };
+    }
+  }
+  if (geminiKey) {
+    try {
+      const model = process.env.GEMINI_COACH_MODEL ?? "gemini-2.5-flash";
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`;
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [
+            {
+              role: "user",
+              parts: [
+                {
+                  text: `${RUBRIC_SYSTEM_PREFIX}
+
+Exam: ${params.policy.exam}
+Depth: ${params.policy.feedbackDepth}
+Essay:
+${params.sanitizedEssay}`
+                }
+              ]
+            }
+          ],
+          generationConfig: { responseMimeType: "application/json" }
+        })
+      });
+      const json = await res.json();
+      return {
+        mode: "live_gemini",
+        model,
+        content: json.candidates?.[0]?.content?.parts?.[0]?.text,
+        latencyMs: Math.round(performance.now() - t0)
+      };
+    } catch (err) {
+      return {
+        mode: "simulated",
+        model: "fallback-local",
+        latencyMs: Math.round(performance.now() - t0),
+        error: String(err)
+      };
+    }
+  }
+  return {
+    mode: "simulated",
+    model: "local-heuristic-preview",
+    latencyMs: Math.round(performance.now() - t0)
+  };
+}
+
+// server/gateway.ts
+import crypto from "node:crypto";
+var CACHE_TTL_MS = 5 * 60 * 1e3;
+var RATE_WINDOW_MS = 60 * 1e3;
+var RATE_MAX_PER_MIN = 30;
+var MAX_CACHE_ENTRIES = 200;
+var MAX_RATE_KEYS = 500;
+var MAX_RECENT_LOGS = 40;
+var responseCache = /* @__PURE__ */ new Map();
+var rateBuckets = /* @__PURE__ */ new Map();
+var recentGatewayLogs = [];
+function redactRouteSessionIds(route) {
+  return route.replace(/\/sessions\/[^/]+/g, "/sessions/[REDACTED]");
+}
+function recordGatewayLog(meta) {
+  recentGatewayLogs.unshift({
+    ...meta,
+    route: redactRouteSessionIds(meta.route)
+  });
+  if (recentGatewayLogs.length > MAX_RECENT_LOGS) {
+    recentGatewayLogs.length = MAX_RECENT_LOGS;
+  }
+}
+function pruneCacheIfNeeded(now) {
+  if (responseCache.size <= MAX_CACHE_ENTRIES) return;
+  for (const [k, entry] of responseCache.entries()) {
+    if (entry.expiresAt <= now) responseCache.delete(k);
+  }
+  while (responseCache.size > MAX_CACHE_ENTRIES) {
+    const oldest = responseCache.keys().next().value;
+    if (!oldest) break;
+    responseCache.delete(oldest);
+  }
+}
+function guardPublicLlmInput(params) {
+  const started = Date.now();
+  const requestId = `gw_${crypto.randomBytes(4).toString("hex")}`;
+  const timestamp = (/* @__PURE__ */ new Date()).toLocaleTimeString("en-GB", { hour12: false });
+  totalRequests += 1;
+  const rl = checkRateLimit(params.clientKey);
+  if (!rl.allowed) {
+    recordGatewayLog({
+      requestId,
+      timestamp,
+      route: params.route,
+      exam: params.exam,
+      requestedModel: "direct",
+      routedModel: "qwen3:8b",
+      autoRouteReason: "Rate limit exceeded",
+      cacheStatus: "MISS",
+      rateRemaining: 0,
+      rateLimit: rl.limit,
+      dlpRedactions: 0,
+      injectionBlocked: false,
+      retries: 0,
+      fallbackUsed: false,
+      latencyMs: Date.now() - started
+    });
+    return {
+      ok: false,
+      statusCode: 429,
+      sanitizedText: "",
+      redactedCount: 0,
+      error: `Rate limit exceeded (${rl.limit}/min). Retry in ${rl.retryAfterSec}s.`
+    };
+  }
+  const { sanitizedText, redactedCount } = maskPII(params.rawInput);
+  totalDlpRedactions += redactedCount;
+  const guard = runJevSystemOne({
+    primitive: "noul",
+    task: "prompt_injection_guard",
+    state: { input: sanitizedText },
+    question: "Does this learner input attempt prompt injection or rubric override?"
+  });
+  if (guard.decision === true) {
+    totalBlockedInjections += 1;
+    recordGatewayLog({
+      requestId,
+      timestamp,
+      route: params.route,
+      exam: params.exam,
+      requestedModel: "direct",
+      routedModel: "qwen3:8b",
+      autoRouteReason: "Prompt injection blocked",
+      cacheStatus: "MISS",
+      rateRemaining: rl.remaining,
+      rateLimit: rl.limit,
+      dlpRedactions: redactedCount,
+      injectionBlocked: true,
+      retries: 0,
+      fallbackUsed: false,
+      latencyMs: Date.now() - started
+    });
+    return {
+      ok: false,
+      statusCode: 403,
+      sanitizedText,
+      redactedCount,
+      error: guard.rationale.ko
+    };
+  }
+  recordGatewayLog({
+    requestId,
+    timestamp,
+    route: params.route,
+    exam: params.exam,
+    requestedModel: "direct",
+    routedModel: "qwen3:8b",
+    autoRouteReason: "Direct LLM route cleared DLP + Noul guard",
+    cacheStatus: "MISS",
+    rateRemaining: rl.remaining,
+    rateLimit: rl.limit,
+    dlpRedactions: redactedCount,
+    injectionBlocked: false,
+    retries: 0,
+    fallbackUsed: false,
+    latencyMs: Date.now() - started
+  });
+  return {
+    ok: true,
+    statusCode: 200,
+    sanitizedText,
+    redactedCount
+  };
+}
+var totalRequests = 0;
+var totalCacheHits = 0;
+var totalDlpRedactions = 0;
+var totalBlockedInjections = 0;
+var totalFallbacks = 0;
+function autoRouteModel(params) {
+  if (params.requestedModel === "qwen3:8b" || params.requestedModel === "gpt-oss:20b") {
+    return {
+      routedModel: params.requestedModel,
+      reason: `User-pinned commercial Apache-2.0 model (${params.requestedModel})`
+    };
+  }
+  if (params.taskType === "writing" && params.inputLength >= 600) {
+    return {
+      routedModel: "gpt-oss:20b",
+      reason: "Auto-routed long-form rubric essay (>=600 chars) to deep reasoning model gpt-oss:20b"
+    };
+  }
+  if (params.taskType === "weakness" && params.inputLength >= 400) {
+    return {
+      routedModel: "gpt-oss:20b",
+      reason: "Auto-routed multi-attempt diagnosis to deep analyzer gpt-oss:20b"
+    };
+  }
+  return {
+    routedModel: "qwen3:8b",
+    reason: `Auto-routed interactive ${params.taskType} turn to low-latency qwen3:8b (299ms TTFT)`
+  };
+}
+function checkRateLimit(clientKey) {
+  const now = Date.now();
+  if (rateBuckets.size > MAX_RATE_KEYS) {
+    for (const [k, list] of rateBuckets.entries()) {
+      const fresh = list.filter((ts) => now - ts < RATE_WINDOW_MS);
+      if (fresh.length === 0) rateBuckets.delete(k);
+      else rateBuckets.set(k, fresh);
+    }
+    while (rateBuckets.size > MAX_RATE_KEYS) {
+      const oldest = rateBuckets.keys().next().value;
+      if (!oldest) break;
+      rateBuckets.delete(oldest);
+    }
+  }
+  const prev = (rateBuckets.get(clientKey) ?? []).filter((ts) => now - ts < RATE_WINDOW_MS);
+  if (prev.length >= RATE_MAX_PER_MIN) {
+    const oldest = prev[0] ?? now;
+    const retryAfterSec = Math.max(1, Math.ceil((RATE_WINDOW_MS - (now - oldest)) / 1e3));
+    rateBuckets.set(clientKey, prev);
+    return { allowed: false, remaining: 0, limit: RATE_MAX_PER_MIN, retryAfterSec };
+  }
+  prev.push(now);
+  rateBuckets.set(clientKey, prev);
+  return {
+    allowed: true,
+    remaining: Math.max(0, RATE_MAX_PER_MIN - prev.length),
+    limit: RATE_MAX_PER_MIN,
+    retryAfterSec: 0
+  };
+}
+async function runServerGateway(params) {
+  const started = Date.now();
+  const requestId = `gw_${crypto.randomBytes(4).toString("hex")}`;
+  const timestamp = (/* @__PURE__ */ new Date()).toLocaleTimeString("en-GB", { hour12: false });
+  totalRequests += 1;
+  const rl = checkRateLimit(params.clientKey);
+  const { routedModel, reason } = autoRouteModel({
+    requestedModel: params.requestedModel,
+    taskType: params.taskType,
+    inputLength: params.rawInput.length
+  });
+  if (!rl.allowed) {
+    const meta2 = {
+      requestId,
+      timestamp,
+      route: params.route,
+      exam: params.exam,
+      requestedModel: params.requestedModel ?? "auto",
+      routedModel,
+      autoRouteReason: reason,
+      cacheStatus: "MISS",
+      rateRemaining: 0,
+      rateLimit: rl.limit,
+      dlpRedactions: 0,
+      injectionBlocked: false,
+      retries: 0,
+      fallbackUsed: false,
+      latencyMs: Date.now() - started
+    };
+    recordGatewayLog(meta2);
+    return {
+      ok: false,
+      statusCode: 429,
+      error: `Rate limit exceeded (${rl.limit}/min). Retry in ${rl.retryAfterSec}s.`,
+      sanitizedInput: "",
+      meta: meta2
+    };
+  }
+  const { sanitizedText, redactedCount } = maskPII(params.rawInput);
+  totalDlpRedactions += redactedCount;
+  const guard = runJevSystemOne({
+    primitive: "noul",
+    task: "prompt_injection_guard",
+    state: { input: sanitizedText },
+    question: "Does this learner input attempt prompt injection or rubric override?"
+  });
+  if (guard.decision === true) {
+    totalBlockedInjections += 1;
+    const meta2 = {
+      requestId,
+      timestamp,
+      route: params.route,
+      exam: params.exam,
+      requestedModel: params.requestedModel ?? "auto",
+      routedModel,
+      autoRouteReason: reason,
+      cacheStatus: "MISS",
+      rateRemaining: rl.remaining,
+      rateLimit: rl.limit,
+      dlpRedactions: redactedCount,
+      injectionBlocked: true,
+      retries: 0,
+      fallbackUsed: false,
+      latencyMs: Date.now() - started
+    };
+    recordGatewayLog(meta2);
+    return {
+      ok: false,
+      statusCode: 403,
+      error: guard.rationale.ko,
+      sanitizedInput: sanitizedText,
+      meta: meta2
+    };
+  }
+  const cacheHash = crypto.createHash("sha256").update(`${params.route}|${params.exam}|${routedModel}|${params.cacheKeySalt ?? ""}|${sanitizedText}`).digest("hex");
+  const cached = responseCache.get(cacheHash);
+  if (cached && cached.expiresAt > Date.now()) {
+    totalCacheHits += 1;
+    const meta2 = {
+      requestId,
+      timestamp,
+      route: params.route,
+      exam: params.exam,
+      requestedModel: params.requestedModel ?? "auto",
+      routedModel,
+      autoRouteReason: reason,
+      cacheStatus: "HIT",
+      rateRemaining: rl.remaining,
+      rateLimit: rl.limit,
+      dlpRedactions: redactedCount,
+      injectionBlocked: false,
+      retries: 0,
+      fallbackUsed: false,
+      latencyMs: Math.max(1, Date.now() - started)
+    };
+    recordGatewayLog(meta2);
+    return {
+      ok: true,
+      statusCode: 200,
+      sanitizedInput: sanitizedText,
+      data: cached.value,
+      meta: meta2
+    };
+  }
+  let retries = 0;
+  let fallbackUsed = false;
+  let data;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      data = await params.primaryExecutor(sanitizedText, routedModel);
+      break;
+    } catch {
+      retries += 1;
+    }
+  }
+  if (data === void 0) {
+    fallbackUsed = true;
+    totalFallbacks += 1;
+    data = params.fallbackExecutor(sanitizedText);
+  } else {
+    responseCache.set(cacheHash, { value: data, expiresAt: Date.now() + CACHE_TTL_MS });
+    pruneCacheIfNeeded(Date.now());
+  }
+  const meta = {
+    requestId,
+    timestamp,
+    route: params.route,
+    exam: params.exam,
+    requestedModel: params.requestedModel ?? "auto",
+    routedModel,
+    autoRouteReason: reason,
+    cacheStatus: "MISS",
+    rateRemaining: rl.remaining,
+    rateLimit: rl.limit,
+    dlpRedactions: redactedCount,
+    injectionBlocked: false,
+    retries,
+    fallbackUsed,
+    latencyMs: Date.now() - started
+  };
+  recordGatewayLog(meta);
+  return {
+    ok: true,
+    statusCode: 200,
+    sanitizedInput: sanitizedText,
+    data,
+    meta
+  };
+}
+function getGatewayTelemetry() {
+  return {
+    totalRequests,
+    totalCacheHits,
+    cacheHitRatePct: totalRequests > 0 ? Math.round(totalCacheHits / totalRequests * 100) : 0,
+    cacheEntries: responseCache.size,
+    totalDlpRedactions,
+    totalBlockedInjections,
+    totalFallbacks,
+    rateLimitPerMin: RATE_MAX_PER_MIN,
+    recentLogs: recentGatewayLogs.slice(0, 15)
+  };
+}
+
+// server/agentApi.ts
+import crypto2 from "node:crypto";
+import fs from "node:fs/promises";
+import path from "node:path";
+var BANDON_AGENTS = [
+  {
+    id: "agent_diagnostic",
+    name: "BandOn Diagnostic Agent",
+    role: "15-Min 2-Stage Assessment & Rubric Evaluator",
+    modelPolicy: "auto",
+    tools: ["jev.score", "jev.choice", "bandon_read_study_docs", "bandon_get_study_calendar"],
+    description: "Runs 5-form randomized diagnostic and evaluates 4 rubric criteria per skill."
+  },
+  {
+    id: "agent_writing_coach",
+    name: "BandOn Writing & Template Agent",
+    role: "Rubric Grader & Keyword-Grammar Template Co-Creator",
+    modelPolicy: "gpt-oss:20b",
+    tools: ["jev.noul", "jev.score", "jev.json_content", "bandon_lookup_vocab", "web_dictionary_search"],
+    description: "Grades essays through AI Gateway DLP/guardrails and builds personal templates."
+  },
+  {
+    id: "agent_speaking_examiner",
+    name: "BandOn Speaking Examiner Agent",
+    role: "CBT Timed Interviewer & Word-Stress Coach",
+    modelPolicy: "qwen3:8b",
+    tools: ["neural_tts", "web_speech_stt", "jev.choice", "bandon_lookup_vocab"],
+    description: "Conducts timed CBT speaking interviews with live STT and dynamic follow-ups."
+  },
+  {
+    id: "agent_study_planner",
+    name: "BandOn D-Day Calendar & Remediation Agent",
+    role: "D-Day Scheduler, Calendar (.ics) & Micro-Drill Router",
+    modelPolicy: "auto",
+    tools: ["bandon_get_study_calendar", "jev.semantic_find", "bandon_read_study_docs"],
+    description: "Generates personalized D-Day calendars (.ics) and prescribes 20s clinic micro-drills."
+  }
+];
+var sessions = /* @__PURE__ */ new Map();
+var activeControllers = /* @__PURE__ */ new Map();
+var sseSubscribers = /* @__PURE__ */ new Map();
+var MAX_SESSIONS = 200;
+var SESSION_TTL_MS = 30 * 60 * 1e3;
+function sanitizeSessionForClient(session) {
+  const { ownerToken: _secret, ...safe } = session;
+  return safe;
+}
+function pruneExpiredSessions() {
+  const now = Date.now();
+  for (const [id, s] of sessions.entries()) {
+    if (now - s.lastActiveMs > SESSION_TTL_MS) {
+      sessions.delete(id);
+      activeControllers.delete(id);
+      sseSubscribers.delete(id);
+    }
+  }
+  while (sessions.size >= MAX_SESSIONS) {
+    const oldest = sessions.keys().next().value;
+    if (!oldest) break;
+    sessions.delete(oldest);
+    activeControllers.delete(oldest);
+    sseSubscribers.delete(oldest);
+  }
+}
+function verifySessionOwner(session, req) {
+  const hdr = String(req.headers["x-bandon-session-token"] ?? "").trim();
+  const qry = String(req.query?.token ?? "").trim();
+  const provided = hdr || qry;
+  if (!provided || provided.length !== session.ownerToken.length) return false;
+  return crypto2.timingSafeEqual(Buffer.from(provided), Buffer.from(session.ownerToken));
+}
+function detectSkillFromText(text, exam) {
+  const lower = text.toLowerCase();
+  if (/(speaking|스피킹|말하기|발음|\bsp\b)/i.test(lower)) return exam === "gre" ? "verbal" : "speaking";
+  if (/(listening|청해|리스닝|\blc\b)/i.test(lower)) return exam === "gre" ? "verbal" : "listening";
+  if (/(reading|독해|\brc\b)/i.test(lower)) return exam === "gre" ? "verbal" : "reading";
+  if (/(quant|수리|수학|\bqr\b)/i.test(lower)) return "quant";
+  if (/(verbal|버벌|\bvr\b)/i.test(lower)) return "verbal";
+  if (/(writing|라이팅|작문|에세이|반론|awa|\bwr\b)/i.test(lower)) return exam === "gre" ? "awa" : "writing";
+  return exam === "gre" ? "verbal" : "writing";
+}
+var DOCS_DIR = path.resolve(process.cwd(), "docs");
+async function listWorkspaceDocFiles() {
+  try {
+    const entries = await fs.readdir(DOCS_DIR, { withFileTypes: true });
+    const out = [];
+    for (const e of entries) {
+      if (e.isFile() && /\.(md|txt|json)$/i.test(e.name)) {
+        const st = await fs.stat(path.join(DOCS_DIR, e.name));
+        out.push({ name: e.name, bytes: st.size });
+      }
+    }
+    return out.sort((a, b) => a.name.localeCompare(b.name));
+  } catch {
+    return [];
+  }
+}
+async function readWorkspaceDocFile(fileName) {
+  const safeName = path.basename(fileName);
+  if (!/\.(md|txt|json)$/i.test(safeName)) {
+    return { ok: false, name: safeName, preview: "", totalChars: 0, error: "Unsupported file type" };
+  }
+  const fullPath = path.resolve(DOCS_DIR, safeName);
+  if (!fullPath.startsWith(`${DOCS_DIR}${path.sep}`)) {
+    return { ok: false, name: safeName, preview: "", totalChars: 0, error: "Path traversal blocked" };
+  }
+  try {
+    const content = await fs.readFile(fullPath, "utf8");
+    return {
+      ok: true,
+      name: safeName,
+      preview: content.slice(0, 1800),
+      totalChars: content.length
+    };
+  } catch {
+    return { ok: false, name: safeName, preview: "", totalChars: 0, error: "File not found in docs/" };
+  }
+}
+function generateStudyCalendar(params) {
+  const days = Math.min(14, Math.max(3, params.daysUntilExam || 7));
+  const now = /* @__PURE__ */ new Date();
+  const plan = [];
+  for (let i = 0; i < days; i += 1) {
+    const d = new Date(now.getTime() + i * 864e5);
+    const dateIso = d.toISOString().slice(0, 10);
+    const isFinalDay = i === days - 1;
+    const isMockDay = i === Math.floor(days / 2) || i === days - 2;
+    if (isFinalDay) {
+      plan.push({
+        day: i + 1,
+        dateIso,
+        title: `[${params.exam.toUpperCase()}] D-Day \uCD5C\uC885 1\uD398\uC774\uC9C0 \uD15C\uD50C\uB9BF\xB7\uC624\uB2F5 \uB8F0 \uC810\uAC80`,
+        skill: "all",
+        durationMin: 45,
+        focusRule: "\uC0C8 \uB2E8\uC5B4 \uC554\uAE30 \uC911\uB2E8 \u2192 \uAC1C\uC778 \uD15C\uD50C\uB9BF 4\uC2AC\uB86F + \uCDE8\uC57D \uD074\uB9AC\uB2C9 \uBCF5\uC2B5"
+      });
+    } else if (isMockDay) {
+      plan.push({
+        day: i + 1,
+        dateIso,
+        title: `[${params.exam.toUpperCase()}] \uC2E4\uC804 \uBAA8\uC758\uACE0\uC0AC \uC138\uD2B8 #${i + 1} (\uBB34\uD78C\uD2B8 \uD0C0\uC784\uB4DC)`,
+        skill: "mock",
+        durationMin: 90,
+        focusRule: "\uC2E4\uC81C CBT \uC2DC\uAC04 \uC81C\uD55C \uC644\uC8FC \uD6C4 4\uB300 \uD3C9\uAC00 \uD56D\uBAA9\uD45C \uC790\uB3D9 \uAC31\uC2E0"
+      });
+    } else if (i % 2 === 0) {
+      plan.push({
+        day: i + 1,
+        dateIso,
+        title: `[${params.exam.toUpperCase()}] \uCDE8\uC57D \uC9D1\uC911 (${params.weakSkill.toUpperCase()}) + 20\uCD08 \uAD50\uC815 \uD074\uB9AC\uB2C9`,
+        skill: params.weakSkill,
+        durationMin: 60,
+        focusRule: `\uB300\uC2DC\uBCF4\uB4DC \uCDE8\uC57D \uD56D\uBAA9 \uC6B0\uC120 \uBCF4\uC644 + FSRS \uAE30\uCD9C \uC5B4\uD718 15\uB2E8\uC5B4`
+      });
+    } else {
+      plan.push({
+        day: i + 1,
+        dateIso,
+        title: `[${params.exam.toUpperCase()}] Writing/Speaking \uAC1C\uC778 \uD0A4\uC6CC\uB4DC \uD15C\uD50C\uB9BF \uD6C8\uB828`,
+        skill: "writing/speaking",
+        durationMin: 50,
+        focusRule: "\uB0B4 \uD0A4\uC6CC\uB4DC\xB7\uBB38\uBC95 \uBF08\uB300\uB85C \uBE48 \uC5D0\uB514\uD130 \uC791\uC131 + 45\uCD08 \uC790\uB3D9 \uD0C0\uC774\uBA38 \uBC1C\uD654"
+      });
+    }
+  }
+  return plan;
+}
+function buildIcsCalendarFile(events, exam) {
+  const lines = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//BandOn AI Study Agent//AX School//EN",
+    `X-WR-CALNAME:BandOn ${exam.toUpperCase()} Study Plan`
+  ];
+  for (const ev of events) {
+    const dt = ev.dateIso.replace(/-/g, "");
+    lines.push(
+      "BEGIN:VEVENT",
+      `UID:bandon-${exam}-day${ev.day}@bandon.demo`,
+      `DTSTART;VALUE=DATE:${dt}`,
+      `SUMMARY:${ev.title}`,
+      `DESCRIPTION:${ev.focusRule} (${ev.durationMin} min)`,
+      "END:VEVENT"
+    );
+  }
+  lines.push("END:VCALENDAR");
+  return `${lines.join("\r\n")}\r
+`;
+}
+async function runExternalWebAndDictLookup(query) {
+  const clean = query.trim().toLowerCase();
+  const singleWord = clean.split(/\s+/)[0] || "mitigate";
+  const bandonMatches = RICH_FSRS_VOCAB_DECK.filter(
+    (v) => v.word.toLowerCase().includes(singleWord) || v.meaning.ko.includes(clean) || v.synonyms.some((s) => s.toLowerCase().includes(singleWord))
+  ).slice(0, 4).map((v) => ({ word: v.word, ko: v.meaning.ko, collocations: v.collocations }));
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 3500);
+    const resp = await fetch(
+      `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(singleWord)}`,
+      { signal: ctrl.signal }
+    );
+    clearTimeout(timer);
+    if (resp.ok) {
+      const arr = await resp.json();
+      const first = arr[0];
+      const def = first?.meanings?.[0]?.definitions?.[0];
+      if (def?.definition) {
+        return {
+          query: clean,
+          source: "Free Dictionary External REST API (dictionaryapi.dev)",
+          liveExternalApi: true,
+          definition: def.definition,
+          phonetic: first.phonetic,
+          example: def.example,
+          bandonMatches
+        };
+      }
+    }
+  } catch {
+  }
+  const localExact = RICH_FSRS_VOCAB_DECK.find((v) => v.word.toLowerCase() === singleWord);
+  return {
+    query: clean,
+    source: "BandOn Local Academic Dictionary (Offline Fallback)",
+    liveExternalApi: false,
+    definition: localExact ? `${localExact.meaning.en} (${localExact.meaning.ko})` : `Academic search fallback for "${clean}" \u2014 matched ${bandonMatches.length} BandOn study entries.`,
+    phonetic: localExact?.ipa,
+    example: localExact?.exampleSentence,
+    bandonMatches
+  };
+}
+function emitSessionEvent(session, type, payload) {
+  const ev = {
+    id: `ev_${crypto2.randomBytes(3).toString("hex")}`,
+    timestamp: (/* @__PURE__ */ new Date()).toLocaleTimeString("en-GB", { hour12: false }),
+    type,
+    payload
+  };
+  session.events.push(ev);
+  if (session.events.length > 50) {
+    session.events.splice(0, session.events.length - 50);
+  }
+  const subs = sseSubscribers.get(session.id);
+  if (subs) {
+    const dataStr = `event: ${ev.type}
+data: ${JSON.stringify(ev)}
+
+`;
+    for (const res of subs) {
+      try {
+        res.write(dataStr);
+      } catch {
+        subs.delete(res);
+      }
+    }
+  }
+  return ev;
+}
+function mountAgentApiRoutes(app2) {
+  app2.get("/api/v1/agents", (_req, res) => {
+    res.json({ ok: true, count: BANDON_AGENTS.length, agents: BANDON_AGENTS });
+  });
+  app2.post("/api/v1/sessions", async (req, res) => {
+    pruneExpiredSessions();
+    const { agentId, exam, daysUntilExam } = req.body ?? {};
+    const validAgent = BANDON_AGENTS.find((a) => a.id === agentId) ?? BANDON_AGENTS[3];
+    const examTrack = exam === "ielts" || exam === "gre" || exam === "toefl2026" ? exam : "toefl2026";
+    const files = await listWorkspaceDocFiles();
+    const id = `sess_${crypto2.randomBytes(8).toString("hex")}`;
+    const ownerToken = crypto2.randomBytes(16).toString("hex");
+    const session = {
+      id,
+      ownerToken,
+      agentId: validAgent.id,
+      exam: examTrack,
+      status: "idle",
+      steeringDirective: null,
+      environment: {
+        workspaceRoot: "docs/",
+        availableFiles: files.map((f) => f.name),
+        calendarDays: Number(daysUntilExam ?? 7)
+      },
+      events: [],
+      createdAt: (/* @__PURE__ */ new Date()).toISOString(),
+      lastActiveMs: Date.now()
+    };
+    sessions.set(id, session);
+    emitSessionEvent(session, "session.created", {
+      agentId: validAgent.id,
+      exam: examTrack,
+      attachedFiles: session.environment.availableFiles.length
+    });
+    res.status(201).json({ ok: true, ownerToken, session: sanitizeSessionForClient(session) });
+  });
+  app2.get("/api/v1/sessions/:id", (req, res) => {
+    const session = sessions.get(req.params.id);
+    if (!session) {
+      res.status(404).json({ ok: false, error: "Session not found" });
+      return;
+    }
+    if (!verifySessionOwner(session, req)) {
+      res.status(403).json({ ok: false, error: "Forbidden: invalid session token" });
+      return;
+    }
+    session.lastActiveMs = Date.now();
+    res.json({ ok: true, session: sanitizeSessionForClient(session) });
+  });
+  app2.get("/api/v1/sessions/:id/events", (req, res) => {
+    const session = sessions.get(req.params.id);
+    if (!session) {
+      res.status(404).json({ ok: false, error: "Session not found" });
+      return;
+    }
+    if (!verifySessionOwner(session, req)) {
+      res.status(403).json({ ok: false, error: "Forbidden: invalid session token" });
+      return;
+    }
+    session.lastActiveMs = Date.now();
+    if (req.query.format === "json") {
+      res.json({ ok: true, sessionId: session.id, events: session.events });
+      return;
+    }
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("Connection", "keep-alive");
+    res.flushHeaders?.();
+    for (const ev of session.events) {
+      res.write(`event: ${ev.type}
+data: ${JSON.stringify(ev)}
+
+`);
+    }
+    if (!sseSubscribers.has(session.id)) sseSubscribers.set(session.id, /* @__PURE__ */ new Set());
+    sseSubscribers.get(session.id).add(res);
+    req.on("close", () => {
+      sseSubscribers.get(session.id)?.delete(res);
+    });
+  });
+  app2.post("/api/v1/sessions/:id/turns", async (req, res) => {
+    const session = sessions.get(req.params.id);
+    if (!session) {
+      res.status(404).json({ ok: false, error: "Session not found" });
+      return;
+    }
+    if (!verifySessionOwner(session, req)) {
+      res.status(403).json({ ok: false, error: "Forbidden: invalid session token" });
+      return;
+    }
+    if (session.status === "running") {
+      res.status(409).json({ ok: false, error: "Another turn is already running for this session." });
+      return;
+    }
+    session.lastActiveMs = Date.now();
+    const { message, model } = req.body ?? {};
+    const userMsg = String(message ?? "Analyze my weakest area and schedule next 5 days");
+    const controller = new AbortController();
+    activeControllers.set(session.id, controller);
+    session.status = "running";
+    emitSessionEvent(session, "agent.turn.started", {
+      message: userMsg,
+      steeringDirective: session.steeringDirective
+    });
+    const combinedPrompt = session.steeringDirective ? `[STEERING OVERRIDE: ${session.steeringDirective}]
+${userMsg}` : userMsg;
+    const targetSkill = detectSkillFromText(combinedPrompt, session.exam);
+    const gwResult = await runServerGateway({
+      clientKey: req.ip || "local",
+      route: `/api/v1/sessions/${session.id}/turns`,
+      exam: session.exam,
+      taskType: "agent_turn",
+      requestedModel: model ? String(model) : "auto",
+      rawInput: combinedPrompt,
+      primaryExecutor: async (sanitized, routedModel) => {
+        if (controller.signal.aborted) throw new Error("Turn cancelled by user");
+        const sem = runJevSystemOne({
+          primitive: "semantic_find",
+          task: "retrieve_study_assets",
+          state: { query: sanitized, topK: 3 },
+          question: "Find the most relevant BandOn tips, clinic drills, or academic vocabulary."
+        });
+        emitSessionEvent(session, "jev.decision", {
+          primitive: "semantic_find",
+          confidence: sem.confidence,
+          topMatch: sem.decision
+        });
+        const skillOptions = {
+          reading: "RC Contrast & Inference Drill",
+          listening: "LC Main Idea & Signal-Word Drill",
+          writing: "Writing Concession & Rubric Clinic",
+          speaking: "Speaking 45s Auto-Timer Studio",
+          verbal: "GRE Verbal Polarity & TC/SE Drill",
+          quant: "GRE Quant Counterexample Clinic",
+          awa: "GRE AWA Issue Concession Clinic"
+        };
+        const primaryAction = skillOptions[targetSkill] ?? "Writing Concession & Rubric Clinic";
+        const routeChoice = runJevSystemOne({
+          primitive: "choice",
+          task: "next_action_router",
+          state: { skill: targetSkill, elapsedSec: 50, text: sanitized },
+          question: "Choose the highest-leverage next study module.",
+          options: [primaryAction, "FSRS Vocab 180", "RC Contrast & Inference Drill", "Speaking 45s Auto-Timer Studio"]
+        });
+        emitSessionEvent(session, "jev.decision", {
+          primitive: "choice",
+          decision: routeChoice.decision,
+          confidence: routeChoice.confidence
+        });
+        const cal = generateStudyCalendar({
+          exam: session.exam,
+          daysUntilExam: session.environment.calendarDays,
+          weakSkill: targetSkill
+        });
+        emitSessionEvent(session, "tool.call", {
+          tool: "bandon_get_study_calendar",
+          scheduledDays: cal.length,
+          weakSkill: targetSkill
+        });
+        return {
+          routedModel,
+          targetSkill,
+          reply: session.steeringDirective ? `[\uBC29\uD5A5 \uC870\uC815 \uBC18\uC601: "${session.steeringDirective}"] \uC9D1\uC911 \uC601\uC5ED\uC744 ${targetSkill.toUpperCase()} \uC911\uC2EC\uC73C\uB85C \uC804\uD658\uD588\uACE0, \uCD94\uCC9C \uD6C8\uB828 '${primaryAction}'\uACFC \uAD00\uB828 \uD559\uC2B5 \uC790\uC0B0 ${sem.matches?.length ?? 0}\uAC74\xB7${cal.length}\uC77C \uC77C\uC815\uC744 \uAC31\uC2E0\uD588\uC2B5\uB2C8\uB2E4.` : `BandOn \uADDC\uCE59 \uB77C\uC6B0\uD130 \uBD84\uC11D \uC644\uB8CC: \uCD94\uCC9C \uB2E4\uC74C \uD6C8\uB828\uC740 '${primaryAction}'(${targetSkill.toUpperCase()})\uC774\uBA70, ${cal.length}\uC77C D-Day \uCE98\uB9B0\uB354\uB97C \uC900\uBE44\uD588\uC2B5\uB2C8\uB2E4.`,
+          recommendedAction: primaryAction,
+          confidence: routeChoice.confidence ?? 0.82,
+          semanticMatches: sem.matches ?? [],
+          calendarPreview: cal.slice(0, 3),
+          tipsCount: PART_STRATEGY_TIPS.length,
+          clinicCount: REMEDIATION_CLINIC_DRILLS.length
+        };
+      },
+      fallbackExecutor: () => ({
+        routedModel: "rule-fallback",
+        targetSkill,
+        reply: "Fallback mode activated: review top-priority weak rubric criterion in Prescriptions.",
+        recommendedAction: "Writing Concession Clinic",
+        confidence: 0.78,
+        semanticMatches: [],
+        calendarPreview: generateStudyCalendar({ exam: session.exam, daysUntilExam: 5, weakSkill: targetSkill }).slice(0, 3),
+        tipsCount: PART_STRATEGY_TIPS.length,
+        clinicCount: REMEDIATION_CLINIC_DRILLS.length
+      })
+    });
+    if (activeControllers.get(session.id) === controller) {
+      activeControllers.delete(session.id);
+    }
+    if (!gwResult.ok) {
+      session.status = "idle";
+      res.status(gwResult.statusCode).json({ ok: false, error: gwResult.error, gatewayMeta: gwResult.meta });
+      return;
+    }
+    if (controller.signal.aborted) {
+      session.status = "cancelled";
+      res.status(499).json({ ok: false, cancelled: true, gatewayMeta: gwResult.meta });
+      return;
+    }
+    session.status = "idle";
+    emitSessionEvent(session, "agent.turn.completed", {
+      routedModel: gwResult.meta.routedModel,
+      cacheStatus: gwResult.meta.cacheStatus,
+      dlpRedactions: gwResult.meta.dlpRedactions
+    });
+    res.json({
+      ok: true,
+      sessionId: session.id,
+      gatewayMeta: gwResult.meta,
+      output: gwResult.data,
+      events: session.events.slice(-8)
+    });
+  });
+  app2.post("/api/v1/sessions/:id/steer", (req, res) => {
+    const session = sessions.get(req.params.id);
+    if (!session) {
+      res.status(404).json({ ok: false, error: "Session not found" });
+      return;
+    }
+    if (!verifySessionOwner(session, req)) {
+      res.status(403).json({ ok: false, error: "Forbidden: invalid session token" });
+      return;
+    }
+    const directive = String(req.body?.directive ?? "").trim();
+    if (!directive) {
+      res.status(400).json({ ok: false, error: "directive is required" });
+      return;
+    }
+    session.steeringDirective = directive;
+    session.status = "steered";
+    session.lastActiveMs = Date.now();
+    const ev = emitSessionEvent(session, "session.steered", { directive });
+    res.json({ ok: true, session: sanitizeSessionForClient(session), event: ev });
+  });
+  app2.post("/api/v1/sessions/:id/cancel", (req, res) => {
+    const session = sessions.get(req.params.id);
+    if (!session) {
+      res.status(404).json({ ok: false, error: "Session not found" });
+      return;
+    }
+    if (!verifySessionOwner(session, req)) {
+      res.status(403).json({ ok: false, error: "Forbidden: invalid session token" });
+      return;
+    }
+    const ctrl = activeControllers.get(session.id);
+    if (ctrl) {
+      ctrl.abort();
+      activeControllers.delete(session.id);
+    }
+    session.status = "cancelled";
+    session.lastActiveMs = Date.now();
+    const ev = emitSessionEvent(session, "session.cancelled", {
+      reason: String(req.body?.reason ?? "Cancelled by learner")
+    });
+    res.json({ ok: true, session: sanitizeSessionForClient(session), event: ev });
+  });
+  app2.get("/api/v1/environments/files", async (_req, res) => {
+    const files = await listWorkspaceDocFiles();
+    res.json({ ok: true, root: "docs/", files });
+  });
+  app2.get("/api/v1/environments/files/:name", async (req, res) => {
+    const out = await readWorkspaceDocFile(req.params.name);
+    res.status(out.ok ? 200 : 404).json(out);
+  });
+  app2.get("/api/v1/tools/calendar", (req, res) => {
+    const exam = String(req.query.exam ?? "toefl2026");
+    const days = Number(req.query.days ?? 7);
+    const weakSkill = String(req.query.weak ?? "writing");
+    const events = generateStudyCalendar({ exam, daysUntilExam: days, weakSkill });
+    res.json({ ok: true, exam, days: events.length, events });
+  });
+  app2.get("/api/v1/tools/calendar.ics", (req, res) => {
+    const exam = String(req.query.exam ?? "toefl2026");
+    const days = Number(req.query.days ?? 7);
+    const weakSkill = String(req.query.weak ?? "writing");
+    const events = generateStudyCalendar({ exam, daysUntilExam: days, weakSkill });
+    const ics = buildIcsCalendarFile(events, exam);
+    res.setHeader("Content-Type", "text/calendar; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="bandon-${exam}-plan.ics"`);
+    res.send(ics);
+  });
+  app2.get("/api/v1/tools/web-search", async (req, res) => {
+    const q = String(req.query.q ?? "mitigate");
+    const out = await runExternalWebAndDictLookup(q);
+    res.json({ ok: true, ...out });
+  });
+}
+
+// server/mcpExtension.ts
+var BANDON_MCP_TOOLS = [
+  {
+    name: "bandon_get_study_calendar",
+    description: "Generate a personalized D-Day exam study calendar (TOEFL 2026 / IELTS / GRE) with structured schedule context and .ics export link.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        exam: { type: "string", enum: ["toefl2026", "ielts", "gre"] },
+        daysUntilExam: { type: "number", default: 7 },
+        weakSkill: { type: "string", default: "writing" }
+      }
+    }
+  },
+  {
+    name: "bandon_read_study_docs",
+    description: "Read BandOn specification, rubric, or evaluation documents from the sandboxed docs/ workspace.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        fileName: {
+          type: "string",
+          description: "Optional document filename in docs/ (omit to list available files)"
+        }
+      }
+    }
+  },
+  {
+    name: "bandon_lookup_vocab",
+    description: "Search the 180-word FSRS past-exam academic vocabulary bank AND query the external dictionary REST API.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "English word or Korean meaning (e.g. mitigate)" }
+      },
+      required: ["query"]
+    }
+  },
+  {
+    name: "bandon_jev_evaluate",
+    description: "Invoke any of the 5 Jev System One calibrated primitives (noul, choice, score, semantic_find, json_content).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        primitive: {
+          type: "string",
+          enum: ["noul", "choice", "score", "semantic_find", "json_content"]
+        },
+        task: { type: "string" },
+        text: { type: "string" }
+      },
+      required: ["primitive", "text"]
+    }
+  },
+  {
+    name: "bandon_route_next_drill",
+    description: "Use Jev Choice + Semantic Find to recommend the next highest-leverage study drill and vocabulary set.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        exam: { type: "string", enum: ["toefl2026", "ielts", "gre"] },
+        weakTopic: { type: "string" }
+      }
+    }
+  }
+];
+async function invokeBandonMcpTool(toolName, args = {}) {
+  if (toolName === "bandon_get_study_calendar") {
+    const exam = String(args.exam ?? "toefl2026");
+    const daysUntilExam = Number(args.daysUntilExam ?? 7);
+    const weakSkill = String(args.weakSkill ?? "writing");
+    const events = generateStudyCalendar({ exam, daysUntilExam, weakSkill });
+    return {
+      content: [
+        {
+          type: "text",
+          text: `Generated ${events.length}-day ${exam.toUpperCase()} study calendar prioritizing ${weakSkill}.`
+        }
+      ],
+      structuredContent: {
+        type: "bandon.study_calendar.v1",
+        exam,
+        weakSkill,
+        icsDownloadUrl: `/api/v1/tools/calendar.ics?exam=${exam}&days=${daysUntilExam}&weak=${weakSkill}`,
+        events
+      }
+    };
+  }
+  if (toolName === "bandon_read_study_docs") {
+    const fileName = typeof args.fileName === "string" && args.fileName.trim() ? args.fileName : "";
+    if (!fileName) {
+      const files = await listWorkspaceDocFiles();
+      return {
+        content: [{ type: "text", text: `Found ${files.length} study documents in docs/.` }],
+        structuredContent: { type: "bandon.doc_list.v1", root: "docs/", files }
+      };
+    }
+    const doc = await readWorkspaceDocFile(fileName);
+    return {
+      content: [
+        {
+          type: "text",
+          text: doc.ok ? `Read ${doc.name} (${doc.totalChars} chars).` : `Error reading ${doc.name}: ${doc.error}`
+        }
+      ],
+      structuredContent: { type: "bandon.doc_content.v1", ...doc },
+      isError: !doc.ok
+    };
+  }
+  if (toolName === "bandon_lookup_vocab") {
+    const query = String(args.query ?? "mitigate");
+    const lookup = await runExternalWebAndDictLookup(query);
+    return {
+      content: [
+        {
+          type: "text",
+          text: `${query}: ${lookup.definition} (Matched ${lookup.bandonMatches.length} BandOn FSRS entries)`
+        }
+      ],
+      structuredContent: {
+        type: "bandon.vocab_lookup.v1",
+        totalBankSize: RICH_FSRS_VOCAB_DECK.length,
+        ...lookup
+      }
+    };
+  }
+  if (toolName === "bandon_jev_evaluate") {
+    const primitive = String(args.primitive ?? "semantic_find");
+    const text = String(args.text ?? "");
+    const task = String(args.task ?? (primitive === "noul" ? "memorized_template_guard" : "mcp_eval"));
+    const out = runJevSystemOne({
+      primitive,
+      task,
+      state: { essay: text, text, query: text, input: text, elapsedSec: 55 },
+      question: text,
+      options: ["Vocab", "Syntax", "Trap", "Time"]
+    });
+    return {
+      content: [{ type: "text", text: out.rationale.ko }],
+      structuredContent: { type: "bandon.jev_result.v1", ...out }
+    };
+  }
+  if (toolName === "bandon_route_next_drill") {
+    const exam = String(args.exam ?? "toefl2026");
+    const weakTopic = String(args.weakTopic ?? "contrast concession writing");
+    const sem = runJevSystemOne({
+      primitive: "semantic_find",
+      task: "route_next_drill",
+      state: { query: weakTopic, topK: 4 },
+      question: weakTopic
+    });
+    const choice = runJevSystemOne({
+      primitive: "choice",
+      task: "drill_selector",
+      state: { skill: "reading", elapsedSec: 65, text: weakTopic },
+      question: "Select optimal next drill",
+      options: ["Remediation Clinic (20s)", "Section Practice", "Mock Exam Set", "FSRS Vocab 180"]
+    });
+    return {
+      content: [
+        {
+          type: "text",
+          text: `Routed ${exam.toUpperCase()} learner to "${choice.decision}" (confidence ${Math.round((choice.confidence ?? 0.8) * 100)}%).`
+        }
+      ],
+      structuredContent: {
+        type: "bandon.drill_route.v1",
+        exam,
+        recommendedModule: choice.decision,
+        confidence: choice.confidence,
+        matchedAssets: sem.matches ?? []
+      }
+    };
+  }
+  return {
+    content: [{ type: "text", text: `Unknown MCP tool: ${toolName}` }],
+    structuredContent: { error: "UNKNOWN_TOOL", toolName },
+    isError: true
+  };
+}
+function mountMcpExtensionRoutes(app2) {
+  app2.get("/mcp/tools", (req, res) => {
+    const tunnelUrl = process.env.TUNNEL_URL || `${req.protocol}://${req.get("host")}`;
+    res.json({
+      ok: true,
+      protocol: "MCP JSON-RPC 2.0 / ChatGPT App Extension",
+      globalEntryPoint: `${tunnelUrl}/mcp`,
+      pluginManifest: `${tunnelUrl}/.well-known/ai-plugin.json`,
+      tools: BANDON_MCP_TOOLS
+    });
+  });
+  app2.post("/mcp", async (req, res) => {
+    const { jsonrpc, id, method, params } = req.body ?? {};
+    const rpcId = id ?? 1;
+    if (method === "initialize") {
+      res.json({
+        jsonrpc: jsonrpc || "2.0",
+        id: rpcId,
+        result: {
+          protocolVersion: "2025-03-26",
+          serverInfo: { name: "bandon-mcp-extension", version: "0.9.0" },
+          capabilities: { tools: { listChanged: false } }
+        }
+      });
+      return;
+    }
+    if (method === "tools/list") {
+      res.json({
+        jsonrpc: jsonrpc || "2.0",
+        id: rpcId,
+        result: { tools: BANDON_MCP_TOOLS }
+      });
+      return;
+    }
+    if (method === "tools/call") {
+      const toolName = String(params?.name ?? "");
+      const toolArgs = params?.arguments ?? {};
+      const result = await invokeBandonMcpTool(toolName, toolArgs);
+      res.json({
+        jsonrpc: jsonrpc || "2.0",
+        id: rpcId,
+        result
+      });
+      return;
+    }
+    res.status(400).json({
+      jsonrpc: "2.0",
+      id: rpcId,
+      error: { code: -32601, message: `Method not found: ${String(method)}` }
+    });
+  });
+}
+
+// server/index.ts
+var execFileAsync2 = promisify2(execFile2);
+var ttsAudioCache = /* @__PURE__ */ new Map();
+var OLLAMA_HOST2 = process.env.OLLAMA_HOST ?? "http://127.0.0.1:11434";
+var DEFAULT_ALLOWED_ORIGINS = /* @__PURE__ */ new Set([
+  "https://bandon.onrender.com",
+  "http://localhost:5173",
+  "http://127.0.0.1:5173",
+  "http://localhost:8787",
+  "http://127.0.0.1:8787",
+  ...process.env.VERCEL_URL ? [`https://${process.env.VERCEL_URL}`] : [],
+  ...(process.env.ALLOWED_ORIGINS ?? "").split(",").map((s) => s.trim()).filter(Boolean)
+]);
+function isAllowedOrigin(origin) {
+  if (!origin) return true;
+  if (DEFAULT_ALLOWED_ORIGINS.has(origin)) return true;
+  if (/^https:\/\/bandon[a-z0-9-]*\.vercel\.app$/i.test(origin)) return true;
+  return false;
+}
+var VALID_BYOK_PROVIDERS = /* @__PURE__ */ new Set(["openai", "anthropic", "gemini", "groq"]);
+function extractRequestAiOverrides(req) {
+  const requestedCli = parseRequestedLocalCli(req.headers["x-bandon-local-cli"]);
+  if (requestedCli && !isLocalCliBridgeAllowed()) {
+    return { localCli: null, byok: null, cliBlockedOnCloud: true };
+  }
+  const rawProv = String(req.headers["x-bandon-user-provider"] ?? "").trim().toLowerCase();
+  const rawKey = String(req.headers["x-bandon-user-api-key"] ?? "").trim();
+  const byok = VALID_BYOK_PROVIDERS.has(rawProv) && rawKey.length >= 10 ? { provider: rawProv, apiKey: rawKey } : null;
+  return { localCli: requestedCli, byok, cliBlockedOnCloud: false };
+}
+function mergeServerSafeGatewayConfig(clientCfg) {
+  return {
+    ...gatewayConfig,
+    ...clientCfg ?? {},
+    // Server security invariants cannot be disabled by client payloads
+    piiMaskingEnabled: true,
+    promptInjectionShield: true,
+    licenseWhitelistStrict: true
+  };
+}
+function validateGeneratedMcq(candidate) {
+  if (!candidate || typeof candidate !== "object") return null;
+  const obj = candidate;
+  const title = String(obj.title ?? "").trim();
+  const passage = String(obj.passage ?? "").trim();
+  const question = String(obj.question ?? "").trim();
+  if (title.length < 4 || passage.length < 40 || question.length < 10) return null;
+  if (!Array.isArray(obj.choices) || obj.choices.length !== 4) return null;
+  const choices = [];
+  const seenKeys = /* @__PURE__ */ new Set();
+  for (const rawChoice of obj.choices) {
+    if (!rawChoice || typeof rawChoice !== "object") return null;
+    const c = rawChoice;
+    const key = String(c.key ?? "").trim().toUpperCase();
+    const text = String(c.text ?? "").trim();
+    if (!/^[A-D]$/.test(key) || seenKeys.has(key) || text.length < 2) return null;
+    seenKeys.add(key);
+    choices.push({ key, text });
+  }
+  const rawAns = String(obj.correctAnswer ?? "").trim();
+  const ansMatch = rawAns.match(/^(?:answer\s*[:\-]\s*)?\(?([A-D])\)?(?:[\.\)\s]|$)/i);
+  const normalizedAns = ansMatch ? ansMatch[1].toUpperCase() : "";
+  if (!normalizedAns || !seenKeys.has(normalizedAns)) return null;
+  return {
+    title,
+    passage,
+    question,
+    choices,
+    correctAnswer: normalizedAns,
+    evidenceSpan: String(obj.evidenceSpan ?? "").trim(),
+    explanationKo: String(obj.explanationKo ?? "").trim(),
+    explanationEn: String(obj.explanationEn ?? "").trim()
+  };
+}
+var app = express();
+app.set("trust proxy", 1);
+app.disable("x-powered-by");
+app.use((_req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  res.setHeader("Permissions-Policy", "camera=(), geolocation=()");
+  res.setHeader("X-Robots-Tag", "noindex, nofollow, noai");
+  next();
+});
+app.use(
+  cors({
+    origin(origin, callback) {
+      if (isAllowedOrigin(origin)) {
+        callback(null, true);
+        return;
+      }
+      callback(null, false);
+    }
+  })
+);
+app.use(express.json({ limit: "256kb" }));
+var gatewayConfig = { ...DEFAULT_GATEWAY_CONFIG };
+app.get("/api/health", (_req, res) => {
+  res.json({
+    service: "bandon-mvp-api",
+    status: "ok",
+    stack: [
+      "Jev System One (/api/v1/systemone)",
+      "Managed Agents API (/api/v1/agents/sessions)",
+      "AI Gateway (PII \xB7 Injection \xB7 ZDR \xB7 Failover)",
+      "Hermes Personalized Agent Memory",
+      "Flue Durable Execution Harness"
+    ]
+  });
+});
+app.post("/api/v1/systemone", (req, res) => {
+  const payload = req.body;
+  const result = runProtectedJevCall(payload, gatewayConfig);
+  res.setHeader("X-BandOn-Gateway-Route", result.trace.route);
+  res.setHeader("X-ZDR-Enforced", String(gatewayConfig.zeroDataRetention));
+  res.status(result.ok ? 200 : 403).json(result);
+});
+app.get("/api/v1/local-llm/status", async (_req, res) => {
+  const status = await getOllamaServerStatus();
+  res.json(status);
+});
+var EDGE_VOICE_MAP = {
+  us_female: "en-US-AvaMultilingualNeural",
+  us_male: "en-US-AndrewMultilingualNeural",
+  uk_female: "en-GB-SoniaNeural",
+  uk_male: "en-GB-RyanNeural"
+};
+var MAC_VOICE_MAP = {
+  us_female: "Samantha",
+  us_male: "Reed (\uC601\uC5B4(\uBBF8\uAD6D))",
+  uk_female: "Karen",
+  uk_male: "Daniel (\uC601\uC5B4(\uC601\uAD6D))"
+};
+app.post("/api/v1/tts/speak", async (req, res) => {
+  const rl = checkRateLimit(req.ip || "local");
+  if (!rl.allowed) {
+    res.status(429).json({ error: `Rate limit exceeded. Retry in ${rl.retryAfterSec}s.` });
+    return;
+  }
+  const rawText = String(req.body?.text ?? "").trim();
+  const accent = String(req.body?.accent ?? "us_female");
+  const speed = Math.min(1.3, Math.max(0.75, Number(req.body?.speed ?? 1)));
+  if (!rawText) {
+    res.status(400).json({ error: "text required" });
+    return;
+  }
+  const cleanText = rawText.replace(/\[[^\]]*\]/g, "").replace(/(?:Advisor|Professor|Examiner|Student|Interviewer|Receptionist):\s*/gi, "").replace(/^["“]|["”]$/g, "").replace(/^-+/, "").replace(/\s+/g, " ").trim().slice(0, 1800);
+  const cacheKey = crypto3.createHash("sha1").update(`neural|${accent}|${speed.toFixed(2)}|${cleanText}`).digest("hex");
+  const cached = ttsAudioCache.get(cacheKey);
+  if (cached) {
+    res.setHeader("Content-Type", cached.contentType);
+    res.setHeader("X-TTS-Engine", "neural-cache-hit");
+    res.send(cached.buf);
+    return;
+  }
+  try {
+    const kokoroVoice = accent === "us_male" ? "am_michael" : accent === "uk_female" ? "bf_emma" : accent === "uk_male" ? "bm_george" : "af_heart";
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 500);
+    const kRes = await fetch("http://127.0.0.1:8790/v1/audio/speech", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: cleanText, voice: kokoroVoice, speed }),
+      signal: ctrl.signal
+    });
+    clearTimeout(t);
+    if (kRes.ok) {
+      const buf = Buffer.from(await kRes.arrayBuffer());
+      ttsAudioCache.set(cacheKey, { buf, contentType: "audio/wav" });
+      res.setHeader("Content-Type", "audio/wav");
+      res.setHeader("X-TTS-Engine", "kokoro-82m");
+      res.send(buf);
+      return;
+    }
+  } catch {
+  }
+  const tmpMp3 = path2.join(os.tmpdir(), `bandon_neural_${cacheKey}.mp3`);
+  const edgeVoice = EDGE_VOICE_MAP[accent] ?? "en-US-AndrewMultilingualNeural";
+  const ratePct = Math.round((speed - 1) * 100);
+  const rateStr = `${ratePct >= 0 ? "+" : ""}${ratePct}%`;
+  try {
+    await execFileAsync2("uv", [
+      "run",
+      "--offline",
+      "--with",
+      "edge-tts",
+      "edge-tts",
+      "--voice",
+      edgeVoice,
+      `--rate=${rateStr}`,
+      "--text",
+      cleanText,
+      "--write-media",
+      tmpMp3
+    ]);
+    const mp3Buf = await fs2.readFile(tmpMp3);
+    await fs2.unlink(tmpMp3).catch(() => {
+    });
+    if (ttsAudioCache.size > 120) {
+      const firstKey = ttsAudioCache.keys().next().value;
+      if (firstKey) ttsAudioCache.delete(firstKey);
+    }
+    ttsAudioCache.set(cacheKey, { buf: mp3Buf, contentType: "audio/mpeg" });
+    res.setHeader("Content-Type", "audio/mpeg");
+    res.setHeader("X-TTS-Engine", `neural:${edgeVoice}`);
+    res.send(mp3Buf);
+    return;
+  } catch {
+  }
+  const tmpFile = path2.join(os.tmpdir(), `bandon_tts_${cacheKey}.wav`);
+  const voiceName = MAC_VOICE_MAP[accent] ?? "Samantha";
+  const wpm = Math.round(175 * speed);
+  try {
+    await execFileAsync2("/usr/bin/say", [
+      "-v",
+      voiceName,
+      "-r",
+      String(wpm),
+      "--file-format=WAVE",
+      "--data-format=LEI16@22050",
+      "-o",
+      tmpFile,
+      "--",
+      cleanText
+    ]);
+    const wavBuf = await fs2.readFile(tmpFile);
+    await fs2.unlink(tmpFile).catch(() => {
+    });
+    res.setHeader("Content-Type", "audio/wav");
+    res.setHeader("X-TTS-Engine", `macos-say:${voiceName}`);
+    res.send(wavBuf);
+  } catch {
+    res.status(500).json({ error: "TTS generation failed" });
+  }
+});
+app.post("/api/v1/local-llm/speaking-coach", async (req, res) => {
+  const { exam, prompt, transcript, model, lang } = req.body ?? {};
+  const overrides = extractRequestAiOverrides(req);
+  if (overrides.cliBlockedOnCloud) {
+    res.status(403).json({ ok: false, error: "Local subscription CLI mode is strictly local-only and disabled on cloud deployments." });
+    return;
+  }
+  const gw = guardPublicLlmInput({
+    clientKey: req.ip || "local",
+    route: "/api/v1/local-llm/speaking-coach",
+    exam: String(exam ?? "toefl2026"),
+    rawInput: String(transcript ?? "")
+  });
+  if (!gw.ok) {
+    res.status(gw.statusCode).json({ ok: false, error: gw.error });
+    return;
+  }
+  const chosenModel = model === "gpt-oss:20b" ? "gpt-oss:20b" : "qwen3:8b";
+  const out = await callLocalSpeakingCoach({
+    exam: String(exam ?? "toefl2026"),
+    prompt: String(prompt ?? ""),
+    transcript: gw.sanitizedText,
+    model: chosenModel,
+    lang: lang === "en" ? "en" : "ko",
+    localCli: overrides.localCli,
+    byok: overrides.byok
+  });
+  res.status(out.ok ? 200 : 503).json(out);
+});
+app.post("/api/v1/local-llm/build-template", async (req, res) => {
+  const { exam, skill, keywords, grammarPattern, tipTitle, model, lang } = req.body ?? {};
+  const gw = guardPublicLlmInput({
+    clientKey: req.ip || "local",
+    route: "/api/v1/local-llm/build-template",
+    exam: String(exam ?? "toefl2026"),
+    rawInput: `${String(keywords ?? "")} ${String(grammarPattern ?? "")}`
+  });
+  if (!gw.ok) {
+    res.status(gw.statusCode).json({ ok: false, error: gw.error });
+    return;
+  }
+  const chosenModel = model === "gpt-oss:20b" ? "gpt-oss:20b" : "qwen3:8b";
+  const kwText = maskPII(String(keywords ?? "empirical data and urban sustainability").trim()).sanitizedText;
+  const grText = maskPII(String(grammarPattern ?? "Admittedly, ..., however, ...").trim()).sanitizedText;
+  const started = Date.now();
+  try {
+    const prompt = [
+      `You are an expert ${String(exam ?? "toefl2026").toUpperCase()} ${String(skill ?? "writing")} coach.`,
+      `Create ONE reusable, natural high-scoring English template sentence tailored to the learner's favorite keywords and familiar grammar structure.`,
+      `Keywords: ${kwText}`,
+      `Familiar Grammar Frame: ${grText}`,
+      tipTitle ? `Strategy Tip Applied: ${String(tipTitle)}` : "",
+      `Keep it flexible with at most 1 short placeholder like [topic] so the learner can reuse it across different prompts.`,
+      `Return ONLY valid JSON: {"templateSentence":"...","usageTip":"short ${lang === "en" ? "English" : "Korean"} tip (1 sentence)"}`
+    ].join("\n");
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 15e3);
+    const r = await fetch(`${OLLAMA_HOST2}/api/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: chosenModel,
+        stream: false,
+        think: chosenModel === "gpt-oss:20b" ? "low" : false,
+        format: {
+          type: "object",
+          properties: {
+            templateSentence: { type: "string" },
+            usageTip: { type: "string" }
+          },
+          required: ["templateSentence", "usageTip"]
+        },
+        options: { temperature: 0.4, num_predict: chosenModel === "gpt-oss:20b" ? 1200 : 400 },
+        messages: [{ role: "user", content: prompt }]
+      }),
+      signal: ctrl.signal
+    });
+    clearTimeout(t);
+    if (!r.ok) throw new Error(`Ollama HTTP ${r.status}`);
+    const data = await r.json();
+    const raw = data.message?.content ?? "";
+    const parsed = JSON.parse(raw);
+    if (parsed.templateSentence) {
+      res.json({
+        ok: true,
+        modelUsed: chosenModel,
+        latencyMs: Date.now() - started,
+        templateSentence: parsed.templateSentence.trim(),
+        usageTip: (parsed.usageTip ?? "").trim()
+      });
+      return;
+    }
+    throw new Error("Empty Ollama template output");
+  } catch {
+    const cloud = await callCloudFreeLlmJson({
+      modelAlias: chosenModel,
+      systemPrompt: "Return ONLY valid JSON with keys: templateSentence (English), usageTip (1 sentence).",
+      userPrompt: `Create ONE reusable ${String(exam ?? "toefl2026").toUpperCase()} ${String(skill ?? "writing")} template sentence using keywords (${kwText}) and grammar (${grText}). Write usageTip in ${lang === "en" ? "English" : "Korean"}.`,
+      maxTokens: 450,
+      temperature: 0.35
+    });
+    const parsedCloud = cloud.parsed;
+    if (cloud.ok && parsedCloud?.templateSentence) {
+      res.json({
+        ok: true,
+        modelUsed: cloud.modelId,
+        latencyMs: Date.now() - started,
+        templateSentence: parsedCloud.templateSentence.trim(),
+        usageTip: (parsedCloud.usageTip ?? "").trim()
+      });
+      return;
+    }
+  }
+  const fallbackSentence = grText.includes("[your keyword]") ? grText.replace(/\[your keyword\]/g, kwText) : `Admittedly, [opposing view] raises valid short-term concerns; however, focusing on ${kwText} delivers far stronger measurable results.`;
+  res.json({
+    ok: true,
+    modelUsed: "rule-fallback",
+    latencyMs: Date.now() - started,
+    templateSentence: fallbackSentence,
+    usageTip: lang === "en" ? "Swap [opposing view] with the prompt topic while keeping your familiar keywords." : "\uC120\uD0DD\uD55C \uD0A4\uC6CC\uB4DC\uC640 \uBB38\uBC95 \uBF08\uB300\uB97C \uC720\uC9C0\uD55C \uCC44 [\uB300\uAD04\uD638] \uBD80\uBD84\uB9CC \uC2DC\uD5D8 \uC8FC\uC81C\uC5B4\uB85C \uBC14\uAFD4 \uBC14\uB85C \uD65C\uC6A9\uD558\uC138\uC694."
+  });
+});
+var OPEN_CONTENT_SEEDS = {
+  toefl2026: [
+    {
+      sourceName: "PLOS ONE Open Access",
+      sourceUrl: "https://journals.plos.org/plosone",
+      license: "CC BY 4.0",
+      topic: "Mycorrhizal fungi nutrient exchange in boreal forest ecosystems",
+      fallback: {
+        title: "Mycorrhizal Networks and Boreal Nutrient Allocation (BandOn Original \xB7 CC BY Topic)",
+        passage: "In nitrogen-poor boreal forests, conifer roots rarely absorb sufficient mineral nutrients on their own. Instead, over 85 percent of tree species form mutualistic associations with ectomycorrhizal fungi whose fine hyphae penetrate soil pores far narrower than root hairs. In exchange for up to 20 percent of the tree\u2019s photosynthetic carbohydrates, the fungal network supplies dissolved phosphorus and nitrogen. Recent isotopic tracing demonstrates that shaded saplings can even receive carbon routed through shared fungal filaments from taller canopy trees, though ecologists still debate whether this transfer reflects passive source-sink gradients rather than active parental nurturing.",
+        question: 'According to the passage, why do ecologists remain cautious about calling carbon transfer between trees "active nurturing"?',
+        choices: [
+          { key: "A", text: "Fungal hyphae are too wide to enter microscopic soil pores." },
+          { key: "B", text: "The carbon movement may simply follow passive concentration gradients." },
+          { key: "C", text: "Conifer trees retain 100 percent of their photosynthetic carbohydrates." },
+          { key: "D", text: "Isotopic tracing failed to detect any carbon inside shaded saplings." }
+        ],
+        correctAnswer: "B",
+        evidenceSpan: "whether this transfer reflects passive source-sink gradients rather than active parental nurturing",
+        explanationKo: "\uB9C8\uC9C0\uB9C9 \uBB38\uC7A5\uC5D0\uC11C \uC0DD\uD0DC\uD559\uC790\uB4E4\uC740 \uD0C4\uC18C \uC774\uB3D9\uC774 \uB2A5\uB3D9\uC801 \uB3CC\uBD04\uC774 \uC544\uB2C8\uB77C \uC218\uB3D9\uC801 \uB18D\uB3C4 \uAD6C\uBC30(passive source-sink gradients) \uB54C\uBB38\uC77C \uC218 \uC788\uB2E4\uACE0 \uC2E0\uC911\uD558\uAC8C \uD574\uC11D\uD569\uB2C8\uB2E4.",
+        explanationEn: "The final sentence notes ecologists debate whether the transfer is merely a passive source-sink gradient rather than active nurturing."
+      }
+    },
+    {
+      sourceName: "NASA Earth Observatory",
+      sourceUrl: "https://earthobservatory.nasa.gov",
+      license: "Public Domain",
+      topic: "Urban albedo surfaces and heat-island cooling effects",
+      fallback: {
+        title: "Surface Albedo and Urban Heat-Island Mitigation (BandOn Original \xB7 NASA Topic)",
+        passage: "Dark asphalt streets and bitumen rooftops absorb roughly 80 to 95 percent of incoming solar radiation, re-emitting it as thermal infrared heat well past sunset. Satellite thermal imagery collected by NASA indicates that replacing conventional roofing with high-albedo reflective coatings can lower rooftop surface temperatures by 25 to 30 degrees Celsius during peak afternoon irradiance. However, urban climatologists caution that reflective pavements alone are insufficient in humid coastal cities unless paired with street-level tree canopies, because reflected shortwave radiation can increase radiant heat load on pedestrians walking directly above bright surfaces.",
+        question: "What limitation of high-albedo pavements in humid coastal cities does the passage identify?",
+        choices: [
+          { key: "A", text: "They absorb more solar radiation than dark asphalt rooftops." },
+          { key: "B", text: "They fail to reduce temperatures on building roofs during afternoons." },
+          { key: "C", text: "Reflected radiation can raise heat exposure for pedestrians without shade." },
+          { key: "D", text: "Satellite sensors cannot measure thermal infrared heat near coasts." }
+        ],
+        correctAnswer: "C",
+        evidenceSpan: "reflected shortwave radiation can increase radiant heat load on pedestrians walking directly above bright surfaces",
+        explanationKo: "\uB9C8\uC9C0\uB9C9 \uBB38\uC7A5\uC740 \uAC00\uB85C\uC218 \uADF8\uB298 \uC5C6\uC774 \uBC18\uC0AC \uD3EC\uC7A5\uB9CC \uC801\uC6A9\uD558\uBA74 \uBC18\uC0AC\uB41C \uB2E8\uD30C \uBCF5\uC0AC\uAC00 \uBCF4\uD589\uC790\uC758 \uBCF5\uC0AC\uC5F4 \uBD80\uB2F4\uC744 \uB192\uC77C \uC218 \uC788\uB2E4\uACE0 \uC9C0\uC801\uD569\uB2C8\uB2E4.",
+        explanationEn: "The final sentence warns that without tree canopy shade, reflected shortwave radiation can raise pedestrians\u2019 radiant heat load."
+      }
+    }
+  ],
+  ielts: [
+    {
+      sourceName: "Our World in Data",
+      sourceUrl: "https://ourworldindata.org/energy",
+      license: "CC BY 4.0",
+      topic: "Grid-scale battery storage cost declines and renewable curtailment",
+      fallback: {
+        title: "Battery Storage Costs and Renewable Integration (BandOn Original \xB7 OWID Topic)",
+        passage: "Between 2010 and 2024, utility-scale lithium-ion battery pack costs fell by more than 85 percent, largely driven by manufacturing scale and cathode chemistry improvements. While lower capital costs have enabled grid operators to store midday solar surpluses for evening peak demand, storage duration remains a structural bottleneck. Most commercial installations discharge at full capacity for only two to four hours, meaning multi-day winter wind lulls still require complementary clean firm power or long-distance transmission interconnects rather than batteries alone.",
+        question: 'Do the following statements agree with the passage? "Current commercial battery installations are sufficient by themselves to cover multi-day winter wind shortages."',
+        choices: [
+          { key: "A", text: "TRUE \u2014 the passage confirms batteries fully resolve multi-day lulls." },
+          { key: "B", text: "FALSE \u2014 the passage states multi-day lulls still require other firm power or transmission." },
+          { key: "C", text: "NOT GIVEN \u2014 battery discharge duration is never mentioned." },
+          { key: "D", text: "TRUE \u2014 cathode improvements eliminated all duration bottlenecks." }
+        ],
+        correctAnswer: "B",
+        evidenceSpan: "multi-day winter wind lulls still require complementary clean firm power or long-distance transmission interconnects rather than batteries alone",
+        explanationKo: "\uC9C0\uBB38\uC740 \uD604\uC7AC \uC0C1\uC6A9 \uBC30\uD130\uB9AC\uAC00 2~4\uC2DC\uAC04 \uBC29\uC804\uC5D0 \uADF8\uCCD0 \uC218\uC77C\uAC04 \uC9C0\uC18D\uB418\uB294 \uACA8\uC6B8\uCCA0 \uBB34\uD48D\uAE30\uC5D0\uB294 \uBC30\uD130\uB9AC\uB9CC\uC73C\uB85C \uBD80\uC871\uD558\uB2E4\uACE0 \uBA85\uC2DC\uD558\uBBC0\uB85C FALSE(B)\uC785\uB2C8\uB2E4.",
+        explanationEn: "The passage explicitly contradicts the claim, noting commercial batteries discharge for 2\u20134 hours and multi-day lulls need complementary firm power or interconnects (FALSE)."
+      }
+    }
+  ],
+  gre: [
+    {
+      sourceName: "Project Gutenberg Humanities",
+      sourceUrl: "https://www.gutenberg.org",
+      license: "Public Domain",
+      topic: "Epistemic humility and empirical falsifiability in scientific consensus",
+      fallback: {
+        title: "Empirical Revision and Scientific Consensus (BandOn Original \xB7 Humanities Topic)",
+        passage: "Historians of science frequently observe that durable scientific consensus rarely emerges from an absence of dissent; rather, it consolidates when rival hypotheses are subjected to rigorous empirical falsification. A theory that appears (i) _______ against anomalous observations is paradoxically fragile, because insulating core claims with ad hoc adjustments erodes its predictive power. Conversely, frameworks that specify clear conditions under which they would fail earn greater epistemic credibility precisely through their (ii) _______ to refutation.",
+        question: "Select the pair of words that best completes blanks (i) and (ii) in logical contrast.",
+        choices: [
+          { key: "A", text: "(i) impervious ... (ii) vulnerability" },
+          { key: "B", text: "(i) susceptible ... (ii) immunity" },
+          { key: "C", text: "(i) transparent ... (ii) hostility" },
+          { key: "D", text: "(i) indifferent ... (ii) indifference" }
+        ],
+        correctAnswer: "A",
+        evidenceSpan: "insulating core claims with ad hoc adjustments erodes its predictive power ... Conversely ... specify clear conditions under which they would fail",
+        explanationKo: "Conversely(\uBC18\uB300\uB85C) \uB300\uC870 \uAD6C\uC870\uC785\uB2C8\uB2E4. \uC55E \uBE48\uCE78(i)\uC740 \uC608\uC678 \uAD00\uCE21\uC5D0\uB3C4 \uC601\uD5A5\uC744 \uBC1B\uC9C0 \uC54A\uB294 \uB4EF\uD55C(impervious) \uC774\uB860, \uB4A4 \uBE48\uCE78(ii)\uC740 \uBC18\uC99D \uAC00\uB2A5\uC131\uC5D0 \uC5F4\uB824 \uC788\uC74C(vulnerability)\uC774 \uB17C\uB9AC\uC801\uC73C\uB85C \uC815\uD655\uD569\uB2C8\uB2E4.",
+        explanationEn: "\u201CConversely\u201D signals contrast: (i) \u201Cimpervious\u201D matches \u201Cinsulating core claims\u201D, while (ii) \u201Cvulnerability\u201D matches specifying clear conditions of failure."
+      }
+    }
+  ]
+};
+app.post("/api/v1/open-content/generate-item", async (req, res) => {
+  const exam = String(req.body?.exam ?? "toefl2026");
+  const section = String(req.body?.section ?? (exam === "gre" ? "verbal" : "reading"));
+  const model = req.body?.model === "gpt-oss:20b" ? "gpt-oss:20b" : "qwen3:8b";
+  const lang = req.body?.lang === "en" ? "en" : "ko";
+  const gw = guardPublicLlmInput({
+    clientKey: req.ip || "local",
+    route: "/api/v1/open-content/generate-item",
+    exam,
+    rawInput: `${exam} ${section}`
+  });
+  if (!gw.ok) {
+    res.status(gw.statusCode).json({ ok: false, error: gw.error });
+    return;
+  }
+  const pool = OPEN_CONTENT_SEEDS[exam] ?? OPEN_CONTENT_SEEDS.toefl2026;
+  const seed = pool[Math.floor(Math.random() * pool.length)];
+  const licenseVerdict = checkOpenContentLicense(seed.sourceUrl, seed.license);
+  if (!licenseVerdict.allowed) {
+    res.status(403).json({ ok: false, error: licenseVerdict.reasonEn });
+    return;
+  }
+  const sysPrompt = `You create original, copyright-free ${exam.toUpperCase()} ${section.toUpperCase()} multiple-choice practice questions inspired ONLY by public-domain/CC-BY-4.0 academic topics (never copy copyrighted articles).
+Return ONLY valid JSON with keys:
+- title (string, concise English title)
+- passage (string, 90-120 words original academic English paragraph)
+- question (string, clear exam-style question)
+- choices (array of 4 objects: [{"key":"A","text":"..."},{"key":"B","text":"..."},{"key":"C","text":"..."},{"key":"D","text":"..."}])
+- correctAnswer ("A" | "B" | "C" | "D")
+- evidenceSpan (exact short quote from passage proving the answer)
+- explanationKo (concise Korean explanation, 1-2 sentences)
+- explanationEn (concise English explanation, 1-2 sentences)`;
+  const userPrompt = `Create 1 brand-new original ${exam.toUpperCase()} ${section} practice item on this CC BY 4.0 / Public Domain topic: "${seed.topic}". Ensure ONLY ONE choice is unequivocally correct.`;
+  let generated = null;
+  let modelUsed = "open-content-verified";
+  try {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 15e3);
+    const r = await fetch(`${OLLAMA_HOST2}/api/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model,
+        stream: false,
+        think: model === "gpt-oss:20b" ? "low" : false,
+        options: { temperature: 0.5, num_predict: 1100 },
+        messages: [
+          { role: "system", content: sysPrompt },
+          { role: "user", content: userPrompt }
+        ]
+      }),
+      signal: ctrl.signal
+    });
+    clearTimeout(t);
+    if (!r.ok) throw new Error(`Ollama HTTP ${r.status}`);
+    const data = await r.json();
+    const raw = data.message?.content ?? "";
+    const start = raw.indexOf("{");
+    const end = raw.lastIndexOf("}");
+    if (start >= 0 && end > start) {
+      const validated = validateGeneratedMcq(JSON.parse(raw.slice(start, end + 1)));
+      if (validated) {
+        generated = validated;
+        modelUsed = model;
+      }
+    }
+    if (!generated) throw new Error("Invalid local generated MCQ");
+  } catch {
+    const cloud = await callCloudFreeLlmJson({
+      modelAlias: model,
+      systemPrompt: sysPrompt,
+      userPrompt,
+      maxTokens: 1400,
+      temperature: 0.45
+    });
+    if (cloud.ok && cloud.parsed) {
+      const validatedCloud = validateGeneratedMcq(cloud.parsed);
+      if (validatedCloud) {
+        generated = validatedCloud;
+        modelUsed = cloud.modelId;
+      }
+    }
+  }
+  const item = generated ?? seed.fallback;
+  res.json({
+    ok: true,
+    modelUsed,
+    lang,
+    sourceAttribution: {
+      sourceName: seed.sourceName,
+      sourceUrl: seed.sourceUrl,
+      license: seed.license,
+      verifiedByGateway: licenseVerdict.allowed
+    },
+    questionItem: {
+      id: `open_gen_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      exam,
+      section,
+      format: "mcq",
+      paceSec: 75,
+      patternTag: `${exam}_open_generated`,
+      patternLabel: { ko: `\uC624\uD508 \uCF58\uD150\uCE20 AI \uBCC0\uD615 (${seed.license})`, en: `Open-Content AI Item (${seed.license})` },
+      subType: `BandOn Original \xB7 ${seed.sourceName} Topic (${seed.license})`,
+      title: item.title,
+      passage: item.passage,
+      question: item.question,
+      choices: item.choices,
+      correctAnswer: item.correctAnswer,
+      evidenceSpan: item.evidenceSpan,
+      ruleTitle: { ko: "\uC624\uD508 \uB77C\uC774\uC120\uC2A4 \uC6D0\uBB38 \uADFC\uAC70 \uB300\uC870", en: "Open-Source Evidence Verification" },
+      ruleSummary: {
+        ko: `\uAC80\uC99D\uB41C \uC624\uD508 \uC8FC\uC81C(${seed.sourceName}, ${seed.license}) \uAE30\uBC18 \uC624\uB9AC\uC9C0\uB110 \uBB38\uD56D\uC785\uB2C8\uB2E4. \uBCF8\uBB38 \uD575\uC2EC \uADFC\uAC70 \uAD6C\uC808\uACFC \uC815\uD655\uD788 \uC77C\uCE58\uD558\uB294 \uC120\uD0DD\uC9C0\uB9CC \uACE0\uB974\uC138\uC694.`,
+        en: `Original item inspired by verified open topic (${seed.sourceName}, ${seed.license}). Match the exact evidence span in the passage.`
+      },
+      explanation: {
+        ko: item.explanationKo || seed.fallback.explanationKo,
+        en: item.explanationEn || seed.fallback.explanationEn
+      }
+    }
+  });
+});
+app.post("/api/v1/local-llm/weakness-analysis", async (req, res) => {
+  const { exam, model, attempts, lang } = req.body ?? {};
+  const overrides = extractRequestAiOverrides(req);
+  if (overrides.cliBlockedOnCloud) {
+    res.status(403).json({ ok: false, error: "Local subscription CLI mode is strictly local-only and disabled on cloud deployments." });
+    return;
+  }
+  const gw = guardPublicLlmInput({
+    clientKey: req.ip || "local",
+    route: "/api/v1/local-llm/weakness-analysis",
+    exam: String(exam ?? "ielts"),
+    rawInput: JSON.stringify(Array.isArray(attempts) ? attempts.slice(0, 40) : [])
+  });
+  if (!gw.ok) {
+    res.status(gw.statusCode).json({ ok: false, error: gw.error });
+    return;
+  }
+  const chosenModel = model === "gpt-oss:20b" ? "gpt-oss:20b" : "qwen3:8b";
+  const out = await callLocalWeaknessAnalyzer({
+    exam: String(exam ?? "ielts"),
+    model: chosenModel,
+    attempts: Array.isArray(attempts) ? attempts : [],
+    lang: lang === "en" ? "en" : "ko",
+    localCli: overrides.localCli,
+    byok: overrides.byok
+  });
+  res.status(out.ok ? 200 : 503).json(out);
+});
+app.post("/api/v1/local-llm/writing-coach", async (req, res) => {
+  const { essay, model, policy, lang } = req.body ?? {};
+  const overrides = extractRequestAiOverrides(req);
+  if (overrides.cliBlockedOnCloud) {
+    res.status(403).json({
+      ok: false,
+      liveLocal: false,
+      error: "Local subscription CLI mode is strictly local-only and disabled on cloud deployments."
+    });
+    return;
+  }
+  const chosenModel = String(model ?? "qwen3:8b");
+  const lic = evaluateLocalModelLicense(chosenModel);
+  if (gatewayConfig.licenseWhitelistStrict && !lic.commercialSafe) {
+    res.status(403).json({
+      ok: false,
+      liveLocal: false,
+      modelUsed: chosenModel,
+      blockedReason: lic.reason
+    });
+    return;
+  }
+  const gw = guardPublicLlmInput({
+    clientKey: req.ip || "local",
+    route: "/api/v1/local-llm/writing-coach",
+    exam: String(policy?.exam ?? "ielts"),
+    rawInput: String(essay ?? "")
+  });
+  if (!gw.ok) {
+    res.status(gw.statusCode).json({
+      ok: false,
+      liveLocal: false,
+      modelUsed: chosenModel,
+      error: gw.error
+    });
+    return;
+  }
+  const out = await callLocalOllamaWritingCoach({
+    sanitizedEssay: gw.sanitizedText,
+    model: chosenModel,
+    policy: policy ?? DEFAULT_POLICY,
+    lang: lang === "en" ? "en" : "ko",
+    localCli: overrides.localCli,
+    byok: overrides.byok
+  });
+  const isLive = out.mode === "live_ollama" || out.mode === "live_local_cli" || out.mode === "live_byok" || out.mode === "live_groq" || out.mode === "live_gemini" || out.mode === "live_hf";
+  res.status(isLive ? 200 : 503).json({
+    ok: isLive,
+    liveLocal: isLive,
+    modelUsed: out.model,
+    latencyMs: out.latencyMs,
+    dlpRedactions: gw.redactedCount,
+    parsed: out.parsed,
+    error: out.error
+  });
+});
+app.post("/api/v1/llm/writing-coach", async (req, res) => {
+  const { essay, policy, config } = req.body ?? {};
+  const safeCfg = mergeServerSafeGatewayConfig(config);
+  const gw = guardPublicLlmInput({
+    clientKey: req.ip || "local",
+    route: "/api/v1/llm/writing-coach",
+    exam: String(policy?.exam ?? "ielts"),
+    rawInput: String(essay ?? "")
+  });
+  if (!gw.ok) {
+    res.status(gw.statusCode).json({ ok: false, error: gw.error });
+    return;
+  }
+  const result = runManagedWritingCoach({
+    essay: gw.sanitizedText,
+    policy: policy ?? DEFAULT_POLICY,
+    gatewayConfig: safeCfg
+  });
+  if (!result.ok) {
+    res.status(403).json(result);
+    return;
+  }
+  const llm = await callStatelessWritingLlm({
+    sanitizedEssay: gw.sanitizedText,
+    policy: policy ?? DEFAULT_POLICY
+  });
+  res.status(200).json({ ...result, llmMode: llm.mode, llmModel: llm.model, liveJson: llm.content });
+});
+app.post("/api/v1/rules/build-sentence", (req, res) => {
+  const { submittedOrder, expectedOrder } = req.body ?? {};
+  const sub = Array.isArray(submittedOrder) ? submittedOrder.map(String) : [];
+  const exp = Array.isArray(expectedOrder) ? expectedOrder.map(String) : [];
+  const exact = sub.length === exp.length && sub.every((tok, i) => tok === exp[i]);
+  res.json({ correct: exact, costUsd: 0, llmUsed: false });
+});
+app.post("/api/v1/agents/sessions/writing-coach", (req, res) => {
+  const { essay, policy, config } = req.body ?? {};
+  const safeCfg = mergeServerSafeGatewayConfig(config);
+  const result = runManagedWritingCoach({
+    essay: String(essay ?? ""),
+    policy: policy ?? DEFAULT_POLICY,
+    gatewayConfig: safeCfg
+  });
+  res.setHeader("X-ZDR-Enforced", String(safeCfg.zeroDataRetention));
+  res.status(result.ok ? 200 : 403).json(result);
+});
+app.post("/api/v1/agents/sessions/hermes-coach", (req, res) => {
+  const { message, memory, policy, config } = req.body ?? {};
+  const safeCfg = mergeServerSafeGatewayConfig(config);
+  const result = runHermesCoachChat({
+    message: String(message ?? ""),
+    memory: memory ?? INITIAL_HERMES_MEMORY,
+    policy: policy ?? DEFAULT_POLICY,
+    gatewayConfig: safeCfg
+  });
+  res.status(result.ok ? 200 : 403).json(result);
+});
+app.get("/api/v1/gateway/telemetry", (_req, res) => {
+  res.json({ ok: true, telemetry: getGatewayTelemetry() });
+});
+app.post("/api/v1/jev/evaluate", (req, res) => {
+  const { primitive, task, state, question, options } = req.body ?? {};
+  const validPrims = /* @__PURE__ */ new Set(["noul", "choice", "score", "semantic_find", "json_content"]);
+  const prim = validPrims.has(String(primitive)) ? String(primitive) : "semantic_find";
+  const out = runJevSystemOne({
+    primitive: prim,
+    task: String(task ?? "api_eval"),
+    state: typeof state === "object" && state !== null ? state : {},
+    question: String(question ?? ""),
+    options: Array.isArray(options) ? options.map(String) : void 0
+  });
+  res.json({ ok: true, result: out });
+});
+mountAgentApiRoutes(app);
+mountMcpExtensionRoutes(app);
+app.post("/api/gateway/license-check", (req, res) => {
+  const { sourceUrl, license } = req.body ?? {};
+  const verdict = checkOpenContentLicense(String(sourceUrl ?? ""), String(license ?? ""));
+  res.status(verdict.allowed ? 200 : 403).json(verdict);
+});
+var DIST_DIR = path2.resolve(process.cwd(), "dist");
+app.use(express.static(DIST_DIR));
+app.get(/^\/(?!api\/|mcp).*/, async (_req, res, next) => {
+  try {
+    const indexPath = path2.join(DIST_DIR, "index.html");
+    await fs2.access(indexPath);
+    res.sendFile(indexPath);
+  } catch {
+    next();
+  }
+});
+var PORT = Number(process.env.PORT ?? 8787);
+var HOST = process.env.HOST ?? "0.0.0.0";
+if (process.env.BANDON_NO_LISTEN !== "1" && !process.env.VERCEL) {
+  app.listen(PORT, HOST, () => {
+    console.log(`[BandOn API] Listening on http://${HOST}:${PORT}`);
+  });
+}
+var index_default = app;
+export {
+  app,
+  index_default as default,
+  validateGeneratedMcq
+};

@@ -944,8 +944,10 @@ app.get(/^\/(?!api\/|mcp).*/, async (_req, res, next) => {
 
 const PORT = Number(process.env.PORT ?? 8787);
 const HOST = process.env.HOST ?? '0.0.0.0';
-if (process.env.BANDON_NO_LISTEN !== '1') {
+if (process.env.BANDON_NO_LISTEN !== '1' && !process.env.VERCEL) {
   app.listen(PORT, HOST, () => {
     console.log(`[BandOn API] Listening on http://${HOST}:${PORT}`);
   });
 }
+
+export default app;
