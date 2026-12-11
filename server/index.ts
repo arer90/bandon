@@ -1,6 +1,7 @@
 import express from 'express';
 import cors from 'cors';
 import { execFile } from 'node:child_process';
+import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -287,11 +288,46 @@ app.post('/api/v1/tts/speak', async (req, res) => {
     // proceed to Neural edge-tts
   }
 
-  // 2) Neural Human Voice via edge-tts (MP3)
-  const tmpMp3 = path.join(os.tmpdir(), `bandon_neural_${cacheKey}.mp3`);
+  // 2) Pure Node.js Microsoft Neural Voice (works natively on Vercel Serverless Node 22!)
   const edgeVoice = EDGE_VOICE_MAP[accent] ?? 'en-US-AndrewMultilingualNeural';
   const ratePct = Math.round((speed - 1) * 100);
   const rateStr = `${ratePct >= 0 ? '+' : ''}${ratePct}%`;
+
+  try {
+    const edgeTts = new MsEdgeTTS();
+    await edgeTts.setMetadata(edgeVoice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+    const { audioStream } = edgeTts.toStream(cleanText, { rate: rateStr });
+    const chunks: Buffer[] = [];
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('edge-tts timeout')), 9000);
+      audioStream.on('data', (chunk: Buffer | Uint8Array) => chunks.push(Buffer.from(chunk)));
+      audioStream.on('end', () => {
+        clearTimeout(timer);
+        resolve();
+      });
+      audioStream.on('error', (err: Error) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+    });
+    const mp3Buf = Buffer.concat(chunks);
+    if (mp3Buf.length > 512) {
+      if (ttsAudioCache.size > 120) {
+        const firstKey = ttsAudioCache.keys().next().value;
+        if (firstKey) ttsAudioCache.delete(firstKey);
+      }
+      ttsAudioCache.set(cacheKey, { buf: mp3Buf, contentType: 'audio/mpeg' });
+      res.setHeader('Content-Type', 'audio/mpeg');
+      res.setHeader('X-TTS-Engine', `msedge-neural:${edgeVoice}`);
+      res.send(mp3Buf);
+      return;
+    }
+  } catch {
+    // proceed to local uv edge-tts / macOS say fallback
+  }
+
+  // 3) Local CLI Neural Voice via uv + edge-tts (MP3)
+  const tmpMp3 = path.join(os.tmpdir(), `bandon_neural_${cacheKey}.mp3`);
 
   try {
     await execFileAsync('uv', [

@@ -2,6 +2,7 @@
 import express from "express";
 import cors from "cors";
 import { execFile as execFile2 } from "node:child_process";
+import { MsEdgeTTS, OUTPUT_FORMAT } from "msedge-tts";
 import { promisify as promisify2 } from "node:util";
 import fs2 from "node:fs/promises";
 import os from "node:os";
@@ -4098,10 +4099,41 @@ app.post("/api/v1/tts/speak", async (req, res) => {
     }
   } catch {
   }
-  const tmpMp3 = path2.join(os.tmpdir(), `bandon_neural_${cacheKey}.mp3`);
   const edgeVoice = EDGE_VOICE_MAP[accent] ?? "en-US-AndrewMultilingualNeural";
   const ratePct = Math.round((speed - 1) * 100);
   const rateStr = `${ratePct >= 0 ? "+" : ""}${ratePct}%`;
+  try {
+    const edgeTts = new MsEdgeTTS();
+    await edgeTts.setMetadata(edgeVoice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+    const { audioStream } = edgeTts.toStream(cleanText, { rate: rateStr });
+    const chunks = [];
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("edge-tts timeout")), 9e3);
+      audioStream.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
+      audioStream.on("end", () => {
+        clearTimeout(timer);
+        resolve();
+      });
+      audioStream.on("error", (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+    });
+    const mp3Buf = Buffer.concat(chunks);
+    if (mp3Buf.length > 512) {
+      if (ttsAudioCache.size > 120) {
+        const firstKey = ttsAudioCache.keys().next().value;
+        if (firstKey) ttsAudioCache.delete(firstKey);
+      }
+      ttsAudioCache.set(cacheKey, { buf: mp3Buf, contentType: "audio/mpeg" });
+      res.setHeader("Content-Type", "audio/mpeg");
+      res.setHeader("X-TTS-Engine", `msedge-neural:${edgeVoice}`);
+      res.send(mp3Buf);
+      return;
+    }
+  } catch {
+  }
+  const tmpMp3 = path2.join(os.tmpdir(), `bandon_neural_${cacheKey}.mp3`);
   try {
     await execFileAsync2("uv", [
       "run",

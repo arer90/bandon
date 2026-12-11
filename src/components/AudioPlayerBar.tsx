@@ -4,6 +4,7 @@ import type { Lang } from '../types/bandon';
 import {
   fetchServerTtsAudioUrl,
   stopNaturalSpeech,
+  VOICE_PROFILES,
   type VoiceAccent,
 } from '../engines/naturalSpeech';
 
@@ -49,16 +50,45 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
   );
   const [loading, setLoading] = useState<boolean>(false);
   const [playing, setPlaying] = useState<boolean>(false);
+  const [browserFallback, setBrowserFallback] = useState<boolean>(false);
   const [autoplayBlocked, setAutoplayBlocked] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
+  const speakWithBrowserVoice = () => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      setErrorMsg(
+        lang === 'ko'
+          ? '이 브라우저는 음성 합성을 지원하지 않습니다.'
+          : 'Speech synthesis is unavailable in this browser.'
+      );
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const clean = text
+      .replace(/\[[^\]]*\]/g, '')
+      .replace(/(?:Advisor|Professor|Examiner|Student|Interviewer|Receptionist):\s*/gi, '')
+      .trim();
+    const utter = new SpeechSynthesisUtterance(clean);
+    utter.lang = VOICE_PROFILES[accent].browserLang;
+    utter.rate = Math.min(1.25, Math.max(0.8, speed));
+    utter.onstart = () => setPlaying(true);
+    utter.onend = () => {
+      setPlaying(false);
+      onEnded?.();
+    };
+    utter.onerror = () => setPlaying(false);
+    setPlaying(true);
+    window.speechSynthesis.speak(utter);
+  };
+
   useEffect(() => {
     setAutoplayBlocked(false);
     setErrorMsg(null);
+    setBrowserFallback(false);
     if (resolvedStaticUrl) {
       setAudioUrl(resolvedStaticUrl);
-      setEngineLabel('Neural MP3 · 0ms Preloaded');
+      setEngineLabel('Neural MP3 · Preloaded');
       return;
     }
 
@@ -72,18 +102,20 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
         setAudioUrl(res.url);
         setEngineLabel(res.engine);
       } else {
-        setErrorMsg(
-          lang === 'ko'
-            ? '음성 생성 서버에 연결할 수 없습니다.'
-            : 'Could not reach neural TTS server.'
-        );
+        setBrowserFallback(true);
+        setEngineLabel(`Browser Voice · ${VOICE_PROFILES[accent].browserLang}`);
+        if (autoPlay) speakWithBrowserVoice();
       }
     });
 
     return () => {
       cancelled = true;
       if (audioRef.current) audioRef.current.pause();
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [staticAudioUrl, text, accent, lang]);
 
   // Keep native playbackRate synced instantaneously
@@ -113,6 +145,10 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
   }, [audioUrl, autoPlay, speed]);
 
   const handlePlay = async () => {
+    if (browserFallback) {
+      speakWithBrowserVoice();
+      return;
+    }
     if (!audioRef.current) return;
     stopNaturalSpeech();
     audioRef.current.playbackRate = speed;
@@ -131,6 +167,9 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
       audioRef.current.pause();
       audioRef.current.currentTime = 0;
     }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
     setPlaying(false);
   };
 
@@ -140,7 +179,7 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
         <div className="flex items-center gap-2">
           <button
             type="button"
-            disabled={loading || !audioUrl}
+            disabled={loading || (!audioUrl && !browserFallback)}
             onClick={() => void handlePlay()}
             className="inline-flex items-center gap-1.5 rounded bg-[#1B365D] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#142947] disabled:opacity-50"
           >
