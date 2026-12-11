@@ -222,10 +222,13 @@ export const ExamSectionPracticeView: React.FC<ExamSectionPracticeViewProps> = (
     return [...matchingGenerated, ...preVerified, ...core];
   }, [isViewingAllInSection, sectionQuestionItems, activeTask, matchingGenerated, exam, activeSection]);
 
-  const handleGenerateOpenContentQuestion = async (mistakeTarget?: {
-    targetPattern: string;
-    missedTopic: string;
-  }) => {
+  const handleGenerateOpenContentQuestion = async (
+    mistakeTarget?: {
+      targetPattern: string;
+      missedTopic: string;
+    },
+    count: 1 | 3 = 1
+  ) => {
     setGeneratingOpenItem(true);
     setOpenGenNotice(null);
     try {
@@ -237,6 +240,7 @@ export const ExamSectionPracticeView: React.FC<ExamSectionPracticeViewProps> = (
           section: activeSection,
           model: selectedModel,
           lang,
+          count,
           targetPattern: mistakeTarget?.targetPattern,
           missedTopic: mistakeTarget?.missedTopic,
         }),
@@ -247,13 +251,20 @@ export const ExamSectionPracticeView: React.FC<ExamSectionPracticeViewProps> = (
           modelUsed: string;
           sourceAttribution: { sourceName: string; license: string };
           questionItem: ExamQuestion;
+          questionItems?: ExamQuestion[];
         };
-        if (j.ok && j.questionItem) {
-          const withTask: ExamQuestion = {
-            ...j.questionItem,
+        const incoming =
+          Array.isArray(j.questionItems) && j.questionItems.length > 0
+            ? j.questionItems
+            : j.questionItem
+              ? [j.questionItem]
+              : [];
+        if (j.ok && incoming.length > 0) {
+          const withTaskList: ExamQuestion[] = incoming.map((item) => ({
+            ...item,
             taskId: activeTask?.id ?? `${exam}_${activeSection}`,
-          };
-          setGeneratedItems((prev) => [withTask, ...prev]);
+          }));
+          setGeneratedItems((prev) => [...withTaskList, ...prev]);
           setSelectedSubType('ALL');
           setMissedOnly(false);
           setQIdx(0);
@@ -261,11 +272,11 @@ export const ExamSectionPracticeView: React.FC<ExamSectionPracticeViewProps> = (
           setOpenGenNotice(
             mistakeTarget
               ? lang === 'ko'
-                ? `✨ 방금 틀린 유형(${mistakeTarget.targetPattern}) 맞춤 AI 변형 문제가 출제되었습니다 (${j.modelUsed})`
-                : `✨ Generated targeted variant for missed pattern (${mistakeTarget.targetPattern}) via ${j.modelUsed}`
+                ? `방금 틀린 유형(${mistakeTarget.targetPattern}) 맞춤 AI 변형 문제가 출제되었습니다`
+                : `Generated targeted variant for missed pattern (${mistakeTarget.targetPattern})`
               : lang === 'ko'
-                ? `🟢 ${j.sourceAttribution.sourceName} (${j.sourceAttribution.license}) 기반 새 문제 추가됨 (${j.modelUsed})`
-                : `🟢 Added new ${j.sourceAttribution.sourceName} (${j.sourceAttribution.license}) item (${j.modelUsed})`
+                ? `AI 새 문항 ${withTaskList.length}개가 추가되었습니다 (${activeSection.toUpperCase()})`
+                : `Added ${withTaskList.length} fresh AI item(s) for ${activeSection.toUpperCase()}`
           );
         }
       }
@@ -641,26 +652,35 @@ export const ExamSectionPracticeView: React.FC<ExamSectionPracticeViewProps> = (
 
             <div className="flex flex-wrap items-center gap-2">
               {openGenNotice && (
-                <span className="font-semibold text-emerald-800">{openGenNotice}</span>
+                <span className="font-medium text-emerald-800">{openGenNotice}</span>
               )}
               <button
                 type="button"
                 disabled={generatingOpenItem}
-                onClick={() => void handleGenerateOpenContentQuestion()}
-                className="inline-flex items-center gap-1.5 rounded border border-emerald-700/40 bg-emerald-50 px-3 py-1 font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50"
+                onClick={() => void handleGenerateOpenContentQuestion(undefined, 1)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-1.5 font-semibold text-stone-800 hover:border-[#1B365D] hover:text-[#1B365D] disabled:opacity-50"
               >
                 {generatingOpenItem ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
-                  <Sparkles className="h-3.5 w-3.5" />
+                  <Sparkles className="h-3.5 w-3.5 text-[#1B365D]" />
                 )}
                 {generatingOpenItem
                   ? lang === 'ko'
-                    ? '오픈 콘텐츠 문제 생성 중...'
-                    : 'Generating open item...'
+                    ? '생성 중...'
+                    : 'Generating...'
                   : lang === 'ko'
-                    ? '🟢 오픈 소스 새 문제 생성 (CC BY/PD)'
-                    : '🟢 Generate New Open-License Item'}
+                    ? 'AI 1문항 생성'
+                    : 'AI +1 Item'}
+              </button>
+              <button
+                type="button"
+                disabled={generatingOpenItem}
+                onClick={() => void handleGenerateOpenContentQuestion(undefined, 3)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#1B365D] px-3 py-1.5 font-semibold text-white hover:bg-[#142947] disabled:opacity-50"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                {lang === 'ko' ? 'AI 3문항 세트' : 'AI 3-Item Set'}
               </button>
             </div>
           </div>

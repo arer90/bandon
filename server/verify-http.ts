@@ -201,23 +201,36 @@ async function runHttpIntegrationTests() {
     assert.ok(gramJson.questionItem?.choices.some((c) => c.key === gramJson.questionItem?.correctAnswer));
     console.log('  [PASS] AI Writing/Speaking prompt & Top-10 Grammar generators return valid items');
 
-    // 10. AI Exam-Style Mock Set Generator returns validated strict mock items
+    // 10. AI Full All-Skills Exam-Style Mock Set Generator returns RC + LC (audioScript) + WR + SP
     const mockRes = await fetch(`${base}/api/v1/open-content/generate-mock-set`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ exam: 'ielts', lang: 'ko' }),
+      body: JSON.stringify({ exam: 'toefl2026', lang: 'ko' }),
     });
     assert.equal(mockRes.status, 200);
     const mockJson = (await mockRes.json()) as {
       ok: boolean;
-      questions?: { correctAnswer: string; choices: { key: string }[] }[];
+      sectionsCovered?: string[];
+      questions?: {
+        section: string;
+        format: string;
+        audioScript?: string;
+        correctAnswer: string;
+        choices?: { key: string }[];
+      }[];
     };
     assert.equal(mockJson.ok, true);
-    assert.ok((mockJson.questions?.length ?? 0) >= 1);
+    assert.equal(mockJson.questions?.length, 4, 'TOEFL 2026 AI mock set must cover all 4 skills');
+    const secList = (mockJson.questions ?? []).map((q) => q.section);
+    assert.deepEqual(secList, ['reading', 'listening', 'writing', 'speaking']);
+    const lcItem = mockJson.questions?.find((q) => q.section === 'listening');
+    assert.ok((lcItem?.audioScript?.length ?? 0) > 25, 'Listening mock item must include spoken audioScript');
     for (const mq of mockJson.questions ?? []) {
-      assert.ok(mq.choices.some((c) => c.key === mq.correctAnswer));
+      if (mq.format === 'mcq') {
+        assert.ok(mq.choices?.some((c) => c.key === mq.correctAnswer));
+      }
     }
-    console.log('  [PASS] POST /api/v1/open-content/generate-mock-set returns key-validated mock set');
+    console.log('  [PASS] POST /api/v1/open-content/generate-mock-set returns full 4-skill (RC·LC·WR·SP) mock set');
 
     console.log('\nAll 10 BandOn HTTP Integration Tests PASSED.');
   } finally {

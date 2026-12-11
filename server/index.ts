@@ -601,11 +601,100 @@ const OPEN_CONTENT_SEEDS: Record<
   ],
 };
 
+const SECTION_FALLBACK_ITEMS: Record<
+  string,
+  {
+    title: string;
+    passage: string;
+    audioScript?: string;
+    question: string;
+    choices?: { key: string; text: string }[];
+    correctAnswer: string;
+    evidenceSpan: string;
+    explanationKo: string;
+    explanationEn: string;
+    format?: 'mcq' | 'short_answer';
+  }
+> = {
+  listening: {
+    title: 'Campus Library Archive Renovation Briefing (BandOn Original LC)',
+    audioScript:
+      'Advisor: Welcome back to the science library orientation. Starting next Monday, the third-floor microform archive will close for six weeks while we install humidity-controlled shelving. Students researching historical climate logs do not need to wait until reopening, however—every ledger from 1920 to 1985 has already been digitized and can be accessed through the campus repository using your student ID. Only the fragile glass-plate maps will remain temporarily unavailable until the climate unit passes inspection.',
+    passage:
+      '[Listening Audio Active] Play the campus announcement above. Note the exception mentioned at the end regarding which materials remain unavailable.',
+    question: 'What does the advisor say about the historical climate ledgers from 1920 to 1985?',
+    choices: [
+      { key: 'A', text: 'They will be completely inaccessible for six weeks during renovation.' },
+      { key: 'B', text: 'They have already been digitized and are available online via student ID.' },
+      { key: 'C', text: 'They were damaged by humidity and moved to another campus.' },
+      { key: 'D', text: 'They can only be viewed alongside the fragile glass-plate maps.' },
+    ],
+    correctAnswer: 'B',
+    evidenceSpan: 'every ledger from 1920 to 1985 has already been digitized and can be accessed through the campus repository',
+    explanationKo: '안내자는 1920~1985년 기후 기록부가 이미 디지털화되어 학생 ID로 온라인 저장소에서 열람 가능하다고 말했습니다(유리판 지도만 일시 열람 불가).',
+    explanationEn: 'The advisor states that all 1920–1985 climate ledgers are already digitized and accessible online; only glass-plate maps remain temporarily unavailable.',
+    format: 'mcq',
+  },
+  quant: {
+    title: 'Quantitative Comparison · Compound Growth Bounds (BandOn Original QR)',
+    passage:
+      'A municipal solar microgrid generates k kilowatt-hours in Year 1, where k > 100. In Year 2, output increases by 20 percent. In Year 3, output decreases by 20 percent from its Year 2 level.\n\nQuantity A: The microgrid output in Year 3.\nQuantity B: k',
+    question: 'Compare Quantity A and Quantity B based on the information given.',
+    choices: [
+      { key: 'A', text: 'Quantity A is greater.' },
+      { key: 'B', text: 'Quantity B is greater.' },
+      { key: 'C', text: 'The two quantities are equal.' },
+      { key: 'D', text: 'The relationship cannot be determined from the information given.' },
+    ],
+    correctAnswer: 'B',
+    evidenceSpan: '1.20k × 0.80 = 0.96k < k for all k > 0',
+    explanationKo: '20% 증가 후 20% 감소하면 k × 1.2 × 0.8 = 0.96k가 됩니다. k > 100(양수)이므로 0.96k < k, 즉 Quantity B가 항상 더 큽니다.',
+    explanationEn: 'A 20% increase followed by a 20% decrease yields 1.20 × 0.80 × k = 0.96k. Because k > 100, 0.96k < k, so Quantity B is always greater.',
+    format: 'mcq',
+  },
+  writing: {
+    title: 'Academic Discussion · AI Tutors vs. Seminar Feedback (BandOn Original WR)',
+    passage:
+      'Your professor asks the class: "Universities increasingly offer 24/7 AI writing tutors alongside traditional professor office hours. Some argue AI tools democratize feedback for students who hesitate to visit office hours, while others worry students may skip deep critical dialogue with instructors. Which approach should universities prioritize funding, and why?"\n\nWrite a structured response (recommended 100–160 words) stating your position, one concrete example, and one concession/rebuttal.',
+    question: 'Write your timed Writing response below (strict exam mode: no hints).',
+    correctAnswer: 'WRITING_COMPLETED',
+    evidenceSpan: 'Evaluated on thesis clarity, concrete example, and response length (min 40 words in mini-mock).',
+    explanationKo: '모의고사 Writing 답안이 제출되었습니다. 실전 학습 → Writing 탭에서 문장별 AI 첨삭과 Diff 교정을 받아보세요.',
+    explanationEn: 'Timed Writing response recorded. Visit Section Practice → Writing for full sentence-level rubric scoring & inline diff.',
+    format: 'short_answer',
+  },
+  speaking: {
+    title: 'Virtual Interview · Remote Work & Urban Transit (BandOn Original SP)',
+    audioScript:
+      'Examiner: Many cities are redesigning public transit schedules now that hybrid and remote work are common. Do you think cities should invest more in off-peak neighborhood buses or keep prioritizing peak-hour express commuter rail? Explain your view with one specific reason.',
+    passage:
+      '[Examiner Prompt Audio Active] Listen to the examiner question above. In this timed CBT mock, type or dictate your spoken response outline (recommended 35–80 words, clear position + 1 concrete reason).',
+    question: 'Enter your spoken response transcript below (strict timed exam mode).',
+    correctAnswer: 'SPEAKING_COMPLETED',
+    evidenceSpan: 'Evaluated on clear stance, coherent reasoning, and spoken completeness (min 20 words in mini-mock).',
+    explanationKo: '모의고사 Speaking 답안이 기록되었습니다. 실전 학습 → Speaking 스튜디오에서 음성 녹음과 억양·유창성 코칭을 이어가세요.',
+    explanationEn: 'Timed Speaking transcript recorded. Continue in Practice → Speaking Studio for live voice scoring and stress coaching.',
+    format: 'short_answer',
+  },
+  awa: {
+    title: 'GRE Analytical Writing · Issue Task (BandOn Original AWA)',
+    passage:
+      'Issue Statement: "Governments should allocate public research funding primarily to projects with demonstrable short-term economic benefits rather than open-ended basic science."\n\nWrite a concise, well-reasoned Issue essay (recommended 120–220 words) evaluating the complexities of this claim, addressing a strong counterargument, and supporting your thesis with concrete reasoning.',
+    question: 'Compose your timed GRE AWA Issue response below (strict exam mode).',
+    correctAnswer: 'WRITING_COMPLETED',
+    evidenceSpan: 'Evaluated on thesis complexity, counterargument acknowledgment, and essay length (min 50 words in mini-mock).',
+    explanationKo: 'GRE AWA 에세이가 기록되었습니다. 실전 학습 → AWA 탭에서 6점 척도 루브릭 정밀 채점을 받아보세요.',
+    explanationEn: 'Timed GRE AWA response recorded. Visit Section Practice → AWA for full 0–6 rubric grading and diff feedback.',
+    format: 'short_answer',
+  },
+};
+
 app.post('/api/v1/open-content/generate-item', async (req, res) => {
   const exam = String(req.body?.exam ?? 'toefl2026');
   const section = String(req.body?.section ?? (exam === 'gre' ? 'verbal' : 'reading'));
   const model = req.body?.model === 'gpt-oss:20b' ? 'gpt-oss:20b' : 'qwen3:8b';
   const lang = req.body?.lang === 'en' ? 'en' : 'ko';
+  const count = Math.min(3, Math.max(1, Number(req.body?.count ?? 1) || 1));
   const targetPattern = maskPII(String(req.body?.targetPattern ?? '').trim()).sanitizedText;
   const missedTopic = maskPII(String(req.body?.missedTopic ?? '').trim()).sanitizedText;
 
@@ -619,7 +708,7 @@ app.post('/api/v1/open-content/generate-item', async (req, res) => {
     clientKey: req.ip || 'local',
     route: '/api/v1/open-content/generate-item',
     exam,
-    rawInput: `${exam} ${section} ${targetPattern} ${missedTopic}`,
+    rawInput: `${exam} ${section} ${count} ${targetPattern} ${missedTopic}`,
   });
   if (!gw.ok) {
     res.status(gw.statusCode).json({ ok: false, error: gw.error });
@@ -636,23 +725,47 @@ app.post('/api/v1/open-content/generate-item', async (req, res) => {
     return;
   }
 
-  const sysPrompt = `You create original, copyright-free ${exam.toUpperCase()} ${section.toUpperCase()} multiple-choice practice questions inspired ONLY by public-domain/CC-BY-4.0 academic topics (never copy copyrighted articles).
-Return ONLY valid JSON with keys:
-- title (string, concise English title)
-- passage (string, 100-140 words original academic English paragraph)
-- question (string, clear exam-style question)
-- choices (array of 4 objects: [{"key":"A","text":"..."},{"key":"B","text":"..."},{"key":"C","text":"..."},{"key":"D","text":"..."}])
-- correctAnswer ("A" | "B" | "C" | "D")
-- evidenceSpan (exact short quote from passage proving the answer)
-- explanationKo (concise Korean explanation, 1-2 sentences)
-- explanationEn (concise English explanation, 1-2 sentences)`;
+  const isListening = section === 'listening';
+  const isQuant = section === 'quant';
+  const itemSchemaDesc = isListening
+    ? `{"title":"concise title","audioScript":"80-115 word natural spoken campus dialogue or mini-lecture","passage":"1-sentence listening instruction","question":"...","choices":[{"key":"A","text":"..."},{"key":"B","text":"..."},{"key":"C","text":"..."},{"key":"D","text":"..."}],"correctAnswer":"A","evidenceSpan":"exact short quote from audioScript","explanationKo":"1-2 sentence Korean explanation","explanationEn":"1-2 sentence English explanation"}`
+    : isQuant
+      ? `{"title":"concise GRE Quant title","passage":"clear original math problem or Quantitative Comparison (Quantity A vs Quantity B)","question":"...","choices":[{"key":"A","text":"..."},{"key":"B","text":"..."},{"key":"C","text":"..."},{"key":"D","text":"..."}],"correctAnswer":"A","evidenceSpan":"concise algebraic proof","explanationKo":"1-2 sentence Korean explanation","explanationEn":"1-2 sentence English explanation"}`
+      : `{"title":"concise title","passage":"100-140 word original academic English paragraph","question":"...","choices":[{"key":"A","text":"..."},{"key":"B","text":"..."},{"key":"C","text":"..."},{"key":"D","text":"..."}],"correctAnswer":"A","evidenceSpan":"exact short quote from passage","explanationKo":"1-2 sentence Korean explanation","explanationEn":"1-2 sentence English explanation"}`;
+
+  const sysPrompt =
+    count > 1
+      ? `You create ${count} original, copyright-free ${exam.toUpperCase()} ${section.toUpperCase()} multiple-choice practice questions inspired ONLY by public-domain/CC-BY-4.0 academic topics (never copy copyrighted articles).
+Return ONLY valid JSON: {"items": [${itemSchemaDesc}, ...]} with exactly ${count} distinct items across varied sub-types.`
+      : `You create 1 original, copyright-free ${exam.toUpperCase()} ${section.toUpperCase()} multiple-choice practice question inspired ONLY by public-domain/CC-BY-4.0 academic topics (never copy copyrighted articles).
+Return ONLY valid JSON matching: ${itemSchemaDesc}`;
 
   const userPrompt = targetPattern
-    ? `Create 1 brand-new original ${exam.toUpperCase()} ${section} practice item specifically targeting the learner's missed question pattern: "${targetPattern}"${missedTopic ? ` (different fresh topic from "${missedTopic}")` : ''}. Use an open CC BY 4.0 / Public Domain academic theme like "${seed.topic}". Ensure ONLY ONE choice is unequivocally correct.`
-    : `Create 1 brand-new original ${exam.toUpperCase()} ${section} practice item on this CC BY 4.0 / Public Domain topic: "${seed.topic}". Ensure ONLY ONE choice is unequivocally correct.`;
+    ? `Create ${count} brand-new original ${exam.toUpperCase()} ${section} practice item(s) specifically targeting the learner's missed question pattern: "${targetPattern}"${missedTopic ? ` (different fresh topic from "${missedTopic}")` : ''}. Use open CC BY 4.0 / Public Domain academic themes like "${seed.topic}". Ensure ONLY ONE choice is unequivocally correct.`
+    : `Create ${count} brand-new original ${exam.toUpperCase()} ${section} practice item(s) on open CC BY 4.0 / Public Domain topics like "${seed.topic}". Ensure ONLY ONE choice is unequivocally correct.`;
 
-  // Try Local CLI / BYOK / Ollama / Free Cloud Router, then verified original fallback
-  let generated: ReturnType<typeof validateGeneratedMcq> = null;
+  type ValidMcqWithAudio = NonNullable<ReturnType<typeof validateGeneratedMcq>> & {
+    audioScript?: string;
+  };
+  const extractValidatedItems = (parsed: unknown): ValidMcqWithAudio[] => {
+    if (!parsed || typeof parsed !== 'object') return [];
+    const obj = parsed as { items?: unknown[]; audioScript?: string };
+    const rawList = Array.isArray(obj.items) ? obj.items : [parsed];
+    const out: ValidMcqWithAudio[] = [];
+    for (const raw of rawList) {
+      const v = validateGeneratedMcq(raw);
+      if (v) {
+        const audioScript =
+          raw && typeof raw === 'object' && typeof (raw as { audioScript?: unknown }).audioScript === 'string'
+            ? String((raw as { audioScript: string }).audioScript).trim()
+            : undefined;
+        out.push({ ...v, audioScript: isListening ? audioScript || v.passage : undefined });
+      }
+    }
+    return out;
+  };
+
+  let generatedList: ValidMcqWithAudio[] = [];
   let modelUsed = 'open-content-verified';
 
   if (overrides.localCli) {
@@ -662,80 +775,145 @@ Return ONLY valid JSON with keys:
       userPrompt,
     });
     if (cli.ok && cli.parsed) {
-      const v = validateGeneratedMcq(cli.parsed);
-      if (v) {
-        generated = v;
+      const v = extractValidatedItems(cli.parsed);
+      if (v.length > 0) {
+        generatedList = v;
         modelUsed = cli.modelId;
       }
     }
   }
-  if (!generated && overrides.byok) {
+  if (generatedList.length === 0 && overrides.byok) {
     const byokRes = await callByokLlmJson({
       byok: overrides.byok,
       systemPrompt: sysPrompt,
       userPrompt,
-      maxTokens: 1400,
+      maxTokens: count > 1 ? 2600 : 1400,
       temperature: 0.45,
     });
     if (byokRes.ok && byokRes.parsed) {
-      const v = validateGeneratedMcq(byokRes.parsed);
-      if (v) {
-        generated = v;
+      const v = extractValidatedItems(byokRes.parsed);
+      if (v.length > 0) {
+        generatedList = v;
         modelUsed = byokRes.modelId;
       }
     }
   }
 
-  if (!generated) try {
-    const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 15000);
-    const r = await fetch(`${OLLAMA_HOST}/api/chat`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model,
-        stream: false,
-        think: model === 'gpt-oss:20b' ? 'low' : false,
-        options: { temperature: 0.5, num_predict: 1100 },
-        messages: [
-          { role: 'system', content: sysPrompt },
-          { role: 'user', content: userPrompt },
-        ],
-      }),
-      signal: ctrl.signal,
-    });
-    clearTimeout(t);
-    if (!r.ok) throw new Error(`Ollama HTTP ${r.status}`);
-    const data = (await r.json()) as { message?: { content?: string } };
-    const raw = data.message?.content ?? '';
-    const start = raw.indexOf('{');
-    const end = raw.lastIndexOf('}');
-    if (start >= 0 && end > start) {
-      const validated = validateGeneratedMcq(JSON.parse(raw.slice(start, end + 1)));
-      if (validated) {
-        generated = validated;
-        modelUsed = model;
+  if (generatedList.length === 0) {
+    try {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 15000);
+      const r = await fetch(`${OLLAMA_HOST}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model,
+          stream: false,
+          think: model === 'gpt-oss:20b' ? 'low' : false,
+          options: { temperature: 0.5, num_predict: count > 1 ? 2200 : 1100 },
+          messages: [
+            { role: 'system', content: sysPrompt },
+            { role: 'user', content: userPrompt },
+          ],
+        }),
+        signal: ctrl.signal,
+      });
+      clearTimeout(t);
+      if (!r.ok) throw new Error(`Ollama HTTP ${r.status}`);
+      const data = (await r.json()) as { message?: { content?: string } };
+      const raw = data.message?.content ?? '';
+      const start = raw.indexOf('{');
+      const end = raw.lastIndexOf('}');
+      if (start >= 0 && end > start) {
+        const v = extractValidatedItems(JSON.parse(raw.slice(start, end + 1)));
+        if (v.length > 0) {
+          generatedList = v;
+          modelUsed = model;
+        }
       }
-    }
-    if (!generated) throw new Error('Invalid local generated MCQ');
-  } catch {
-    const cloud = await callCloudFreeLlmJson({
-      modelAlias: model,
-      systemPrompt: sysPrompt,
-      userPrompt,
-      maxTokens: 1400,
-      temperature: 0.45,
-    });
-    if (cloud.ok && cloud.parsed) {
-      const validatedCloud = validateGeneratedMcq(cloud.parsed);
-      if (validatedCloud) {
-        generated = validatedCloud;
-        modelUsed = cloud.modelId;
+      if (generatedList.length === 0) throw new Error('Invalid local generated MCQ');
+    } catch {
+      const cloud = await callCloudFreeLlmJson({
+        modelAlias: model,
+        systemPrompt: sysPrompt,
+        userPrompt,
+        maxTokens: count > 1 ? 2600 : 1400,
+        temperature: 0.45,
+      });
+      if (cloud.ok && cloud.parsed) {
+        const v = extractValidatedItems(cloud.parsed);
+        if (v.length > 0) {
+          generatedList = v;
+          modelUsed = cloud.modelId;
+        }
       }
     }
   }
 
-  const item = generated ?? seed.fallback;
+  // Fallback guarantee so count items are returned even if offline
+  if (generatedList.length === 0) {
+    if (isListening && SECTION_FALLBACK_ITEMS.listening.choices) {
+      generatedList = [
+        {
+          title: SECTION_FALLBACK_ITEMS.listening.title,
+          passage: SECTION_FALLBACK_ITEMS.listening.passage,
+          audioScript: SECTION_FALLBACK_ITEMS.listening.audioScript,
+          question: SECTION_FALLBACK_ITEMS.listening.question,
+          choices: SECTION_FALLBACK_ITEMS.listening.choices,
+          correctAnswer: SECTION_FALLBACK_ITEMS.listening.correctAnswer,
+          evidenceSpan: SECTION_FALLBACK_ITEMS.listening.evidenceSpan,
+          explanationKo: SECTION_FALLBACK_ITEMS.listening.explanationKo,
+          explanationEn: SECTION_FALLBACK_ITEMS.listening.explanationEn,
+        },
+      ];
+    } else if (isQuant && SECTION_FALLBACK_ITEMS.quant.choices) {
+      generatedList = [
+        {
+          title: SECTION_FALLBACK_ITEMS.quant.title,
+          passage: SECTION_FALLBACK_ITEMS.quant.passage,
+          question: SECTION_FALLBACK_ITEMS.quant.question,
+          choices: SECTION_FALLBACK_ITEMS.quant.choices,
+          correctAnswer: SECTION_FALLBACK_ITEMS.quant.correctAnswer,
+          evidenceSpan: SECTION_FALLBACK_ITEMS.quant.evidenceSpan,
+          explanationKo: SECTION_FALLBACK_ITEMS.quant.explanationKo,
+          explanationEn: SECTION_FALLBACK_ITEMS.quant.explanationEn,
+        },
+      ];
+    } else {
+      generatedList = pool.slice(0, count).map((s) => s.fallback);
+    }
+  }
+
+  const now = Date.now();
+  const questionItems = generatedList.slice(0, count).map((item, idx) => ({
+    id: `open_gen_${now}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+    exam,
+    section,
+    format: 'mcq',
+    paceSec: 75,
+    patternTag: targetPattern ? `${exam}_mistake_variant` : `${exam}_open_generated`,
+    patternLabel: targetPattern
+      ? { ko: `오답 집중 변형 · ${targetPattern}`, en: `Mistake Variant · ${targetPattern}` }
+      : { ko: `AI 맞춤 문항 (${section.toUpperCase()})`, en: `AI Generated (${section.toUpperCase()})` },
+    subType: `BandOn AI · ${section.toUpperCase()} (${seed.license})`,
+    title: item.title,
+    passage: item.passage,
+    ...(item.audioScript ? { audioScript: item.audioScript } : {}),
+    question: item.question,
+    choices: item.choices,
+    correctAnswer: item.correctAnswer,
+    evidenceSpan: item.evidenceSpan,
+    ruleTitle: { ko: '원문 근거 대조', en: 'Evidence Verification' },
+    ruleSummary: {
+      ko: `오픈 학술 주제(${seed.sourceName}, ${seed.license}) 기반 오리지널 문항입니다. 본문 핵심 근거와 정확히 일치하는 선지를 고르세요.`,
+      en: `Original item inspired by verified open topic (${seed.sourceName}, ${seed.license}). Match the exact evidence span.`,
+    },
+    explanation: {
+      ko: item.explanationKo || seed.fallback.explanationKo,
+      en: item.explanationEn || seed.fallback.explanationEn,
+    },
+  }));
+
   res.json({
     ok: true,
     modelUsed,
@@ -746,37 +924,14 @@ Return ONLY valid JSON with keys:
       license: seed.license,
       verifiedByGateway: licenseVerdict.allowed,
     },
-    questionItem: {
-      id: `open_gen_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      exam,
-      section,
-      format: 'mcq',
-      paceSec: 75,
-      patternTag: targetPattern ? `${exam}_mistake_variant` : `${exam}_open_generated`,
-      patternLabel: targetPattern
-        ? { ko: `오답 집중 변형 · ${targetPattern}`, en: `Mistake Variant · ${targetPattern}` }
-        : { ko: `오픈 콘텐츠 AI 변형 (${seed.license})`, en: `Open-Content AI Item (${seed.license})` },
-      subType: `BandOn Original · ${seed.sourceName} Topic (${seed.license})`,
-      title: item.title,
-      passage: item.passage,
-      question: item.question,
-      choices: item.choices,
-      correctAnswer: item.correctAnswer,
-      evidenceSpan: item.evidenceSpan,
-      ruleTitle: { ko: '오픈 라이선스 원문 근거 대조', en: 'Open-Source Evidence Verification' },
-      ruleSummary: {
-        ko: `검증된 오픈 주제(${seed.sourceName}, ${seed.license}) 기반 오리지널 문항입니다. 본문 핵심 근거 구절과 정확히 일치하는 선택지만 고르세요.`,
-        en: `Original item inspired by verified open topic (${seed.sourceName}, ${seed.license}). Match the exact evidence span in the passage.`,
-      },
-      explanation: {
-        ko: item.explanationKo || seed.fallback.explanationKo,
-        en: item.explanationEn || seed.fallback.explanationEn,
-      },
-    },
+    questionItem: questionItems[0],
+    questionItems,
   });
 });
 
-// AI Exam-Style Mini Mock Set Generator (3 validated copyright-free items per fresh mock set)
+// AI Full All-Skills Exam-Style Mock Set Generator
+// TOEFL 2026 & IELTS -> 4 skills: RC + LC (audioScript) + WR (essay prompt) + SP (speaking prompt)
+// GRE -> 3 skills: VR + QR + AWA (Issue prompt)
 app.post('/api/v1/open-content/generate-mock-set', async (req, res) => {
   const exam = String(req.body?.exam ?? 'toefl2026');
   const model = req.body?.model === 'gpt-oss:20b' ? 'gpt-oss:20b' : 'qwen3:8b';
@@ -792,38 +947,39 @@ app.post('/api/v1/open-content/generate-mock-set', async (req, res) => {
     clientKey: req.ip || 'local',
     route: '/api/v1/open-content/generate-mock-set',
     exam,
-    rawInput: `${exam} mock_set`,
+    rawInput: `${exam} full_all_skills_mock_set`,
   });
   if (!gw.ok) {
     res.status(gw.statusCode).json({ ok: false, error: gw.error });
     return;
   }
 
-  const section = exam === 'gre' ? 'verbal' : 'reading';
-  const sysPrompt = `You create a fresh 3-question ${exam.toUpperCase()} exam-style original mini mock set (copyright-free academic passages; never copy ETS/Cambridge text).
+  const isGre = exam === 'gre';
+  const sysPrompt = isGre
+    ? `You create a fresh FULL ALL-SKILLS ${exam.toUpperCase()} exam-style original mini mock set covering Verbal, Quant, and AWA (copyright-free original content; never copy ETS text).
 Return ONLY valid JSON:
-{"setTitle":"concise English mock set title","items":[{"title":"...","passage":"95-130 words original academic paragraph","question":"...","choices":[{"key":"A","text":"..."},{"key":"B","text":"..."},{"key":"C","text":"..."},{"key":"D","text":"..."}],"correctAnswer":"A","evidenceSpan":"exact quote from passage","explanationKo":"1-2 sentence Korean explanation","explanationEn":"1-2 sentence English explanation"}]}
-Create exactly 3 distinct items covering: (1) Inference/Main Idea, (2) Contrast/TFNG or Exception, (3) Vocabulary-in-Context/Logic.`;
-  const userPrompt = `Generate 3 brand-new original ${exam.toUpperCase()} exam-style questions across distinct academic domains (environmental science, history/archaeology, cognitive science/economics).`;
+{
+  "setTitle": "concise English mock set title",
+  "verbal": {"title":"...","passage":"90-120 word GRE academic passage or double-blank TC","question":"...","choices":[{"key":"A","text":"..."},{"key":"B","text":"..."},{"key":"C","text":"..."},{"key":"D","text":"..."}],"correctAnswer":"A","evidenceSpan":"...","explanationKo":"...","explanationEn":"..."},
+  "quant": {"title":"...","passage":"original GRE Quant problem or Quantitative Comparison","question":"...","choices":[{"key":"A","text":"..."},{"key":"B","text":"..."},{"key":"C","text":"..."},{"key":"D","text":"..."}],"correctAnswer":"B","evidenceSpan":"concise algebraic proof","explanationKo":"...","explanationEn":"..."},
+  "awa": {"title":"...","prompt":"60-90 word original GRE Issue essay prompt"}
+}`
+    : `You create a fresh FULL ALL-SKILLS ${exam.toUpperCase()} exam-style original mini mock set covering ALL 4 sections: Reading (RC), Listening (LC with spoken audioScript), Writing (WR), and Speaking (SP) (copyright-free original content; never copy ETS/Cambridge text).
+Return ONLY valid JSON:
+{
+  "setTitle": "concise English mock set title",
+  "reading": {"title":"...","passage":"95-125 word academic paragraph","question":"...","choices":[{"key":"A","text":"..."},{"key":"B","text":"..."},{"key":"C","text":"..."},{"key":"D","text":"..."}],"correctAnswer":"A","evidenceSpan":"exact quote from passage","explanationKo":"...","explanationEn":"..."},
+  "listening": {"title":"...","audioScript":"75-110 word natural spoken campus dialogue or academic mini-lecture","passage":"Listen to the recording and answer the question.","question":"...","choices":[{"key":"A","text":"..."},{"key":"B","text":"..."},{"key":"C","text":"..."},{"key":"D","text":"..."}],"correctAnswer":"B","evidenceSpan":"exact quote from audioScript","explanationKo":"...","explanationEn":"..."},
+  "writing": {"title":"...","prompt":"60-90 word realistic ${exam.toUpperCase()} Academic Discussion or Task 2 writing prompt"},
+  "speaking": {"title":"...","audioScript":"30-55 word natural examiner speaking interview question","prompt":"brief instruction for the test taker"}
+}`;
 
-  let validItems: NonNullable<ReturnType<typeof validateGeneratedMcq>>[] = [];
-  let setTitle = `${exam.toUpperCase()} AI Original Mock Set`;
+  const userPrompt = isGre
+    ? 'Generate a complete fresh GRE mini mock covering Verbal (VR), Quantitative (QR), and Analytical Writing (AWA) across distinct academic topics.'
+    : `Generate a complete fresh ${exam.toUpperCase()} 4-skill mini mock covering Reading (RC), Listening (LC with spoken script), Writing (WR prompt), and Speaking (SP interview prompt) across distinct academic and campus topics.`;
+
+  let rawParsed: Record<string, unknown> | null = null;
   let modelUsed = 'open-mock-verified';
-
-  const tryExtractSet = (parsed: unknown, usedModel: string) => {
-    if (!parsed || typeof parsed !== 'object') return;
-    const obj = parsed as { setTitle?: string; items?: unknown[] };
-    if (Array.isArray(obj.items)) {
-      const checked = obj.items
-        .map((it) => validateGeneratedMcq(it))
-        .filter((v): v is NonNullable<ReturnType<typeof validateGeneratedMcq>> => v !== null);
-      if (checked.length >= 2) {
-        validItems = checked.slice(0, 3);
-        if (obj.setTitle) setTitle = String(obj.setTitle).trim();
-        modelUsed = usedModel;
-      }
-    }
-  };
 
   if (overrides.localCli) {
     const cli = await callLocalSubscriptionCliJson({
@@ -831,64 +987,269 @@ Create exactly 3 distinct items covering: (1) Inference/Main Idea, (2) Contrast/
       systemPrompt: sysPrompt,
       userPrompt,
     });
-    if (cli.ok && cli.parsed) tryExtractSet(cli.parsed, cli.modelId);
+    if (cli.ok && cli.parsed && typeof cli.parsed === 'object') {
+      rawParsed = cli.parsed as Record<string, unknown>;
+      modelUsed = cli.modelId;
+    }
   }
-  if (validItems.length === 0 && overrides.byok) {
+  if (!rawParsed && overrides.byok) {
     const byokRes = await callByokLlmJson({
       byok: overrides.byok,
       systemPrompt: sysPrompt,
       userPrompt,
-      maxTokens: 2400,
+      maxTokens: 2800,
       temperature: 0.5,
     });
-    if (byokRes.ok && byokRes.parsed) tryExtractSet(byokRes.parsed, byokRes.modelId);
+    if (byokRes.ok && byokRes.parsed && typeof byokRes.parsed === 'object') {
+      rawParsed = byokRes.parsed as Record<string, unknown>;
+      modelUsed = byokRes.modelId;
+    }
   }
-  if (validItems.length === 0) {
+  if (!rawParsed) {
     const cloud = await callCloudFreeLlmJson({
       modelAlias: model,
       systemPrompt: sysPrompt,
       userPrompt,
-      maxTokens: 2400,
+      maxTokens: 2800,
       temperature: 0.5,
     });
-    if (cloud.ok && cloud.parsed) tryExtractSet(cloud.parsed, cloud.modelId);
+    if (cloud.ok && cloud.parsed && typeof cloud.parsed === 'object') {
+      rawParsed = cloud.parsed as Record<string, unknown>;
+      modelUsed = cloud.modelId;
+    }
   }
 
   const seedPool = OPEN_CONTENT_SEEDS[exam] ?? OPEN_CONTENT_SEEDS.toefl2026;
-  if (validItems.length === 0) {
-    validItems = seedPool.map((s) => s.fallback);
-  }
+  const setTitle =
+    typeof rawParsed?.setTitle === 'string' && rawParsed.setTitle.trim().length > 3
+      ? rawParsed.setTitle.trim()
+      : isGre
+        ? 'GRE All-Skills AI Mock (VR · QR · AWA)'
+        : `${exam.toUpperCase()} All-Skills AI Mock (RC · LC · WR · SP)`;
 
   const setId = `ai_mock_${Date.now()}`;
-  const questions = validItems.map((it, i) => ({
-    id: `${setId}_q${i + 1}`,
-    taskId: setId,
-    exam,
-    section,
-    format: 'mcq',
-    paceSec: 75,
-    patternTag: `${exam}_ai_mock_q${i + 1}`,
-    patternLabel: {
-      ko: `AI 기출형 모의 Q${i + 1}`,
-      en: `AI Exam-Style Mock Q${i + 1}`,
-    },
-    subType: `AI Mock (${modelUsed})`,
-    title: it.title,
-    passage: it.passage,
-    question: it.question,
-    choices: it.choices,
-    correctAnswer: it.correctAnswer,
-    evidenceSpan: it.evidenceSpan,
-    ruleTitle: { ko: '실전 근거 구절 대조', en: 'Exam Evidence Verification' },
-    ruleSummary: {
-      ko: 'AI가 최신 기출 출제 패턴에 맞춰 생성하고 검증한 오리지널 모의 문항입니다.',
-      en: 'Original exam-style item generated and key-validated for timed mock practice.',
-    },
-    explanation: {
-      ko: it.explanationKo || '본문 근거 구절과 정확히 일치하는 선지가 정답입니다.',
-      en: it.explanationEn || 'Match the exact evidence span in the passage.',
-    },
-  }));
+  const questions: Record<string, unknown>[] = [];
+
+  if (isGre) {
+    // 1. GRE Verbal (VR)
+    const vrValid = validateGeneratedMcq(rawParsed?.verbal) ?? seedPool[0].fallback;
+    questions.push({
+      id: `${setId}_vr`,
+      taskId: setId,
+      exam,
+      section: 'verbal',
+      format: 'mcq',
+      paceSec: 90,
+      patternTag: 'gre_ai_mock_verbal',
+      patternLabel: { ko: 'AI 전 영역 모의 · Verbal (VR)', en: 'AI All-Skills Mock · Verbal (VR)' },
+      subType: `AI Mock VR (${modelUsed})`,
+      title: vrValid.title,
+      passage: vrValid.passage,
+      question: vrValid.question,
+      choices: vrValid.choices,
+      correctAnswer: vrValid.correctAnswer,
+      evidenceSpan: vrValid.evidenceSpan,
+      ruleTitle: { ko: '실전 근거 대조', en: 'Exam Evidence Check' },
+      ruleSummary: { ko: '논리적 대조·인과 단서를 기준으로 정답을 확정하세요.', en: 'Verify logical contrast/cause cues.' },
+      explanation: { ko: vrValid.explanationKo, en: vrValid.explanationEn },
+    });
+
+    // 2. GRE Quant (QR)
+    const qrRaw = validateGeneratedMcq(rawParsed?.quant);
+    const qrFallback = SECTION_FALLBACK_ITEMS.quant;
+    const qrValid = qrRaw ?? {
+      title: qrFallback.title,
+      passage: qrFallback.passage,
+      question: qrFallback.question,
+      choices: qrFallback.choices!,
+      correctAnswer: qrFallback.correctAnswer,
+      evidenceSpan: qrFallback.evidenceSpan,
+      explanationKo: qrFallback.explanationKo,
+      explanationEn: qrFallback.explanationEn,
+    };
+    questions.push({
+      id: `${setId}_qr`,
+      taskId: setId,
+      exam,
+      section: 'quant',
+      format: 'mcq',
+      paceSec: 105,
+      patternTag: 'gre_ai_mock_quant',
+      patternLabel: { ko: 'AI 전 영역 모의 · Quant (QR)', en: 'AI All-Skills Mock · Quant (QR)' },
+      subType: `AI Mock QR (${modelUsed})`,
+      title: qrValid.title,
+      passage: qrValid.passage,
+      question: qrValid.question,
+      choices: qrValid.choices,
+      correctAnswer: qrValid.correctAnswer,
+      evidenceSpan: qrValid.evidenceSpan,
+      ruleTitle: { ko: '수리 경계값 검증', en: 'Quant Boundary Check' },
+      ruleSummary: { ko: '부등호·비율 변화의 대수적 증명을 확인하세요.', en: 'Verify algebraic inequality.' },
+      explanation: { ko: qrValid.explanationKo, en: qrValid.explanationEn },
+    });
+
+    // 3. GRE AWA
+    const awaObj = (rawParsed?.awa && typeof rawParsed.awa === 'object' ? rawParsed.awa : {}) as {
+      title?: string;
+      prompt?: string;
+    };
+    const awaFallback = SECTION_FALLBACK_ITEMS.awa;
+    const awaPrompt =
+      typeof awaObj.prompt === 'string' && awaObj.prompt.trim().length >= 30
+        ? awaObj.prompt.trim()
+        : awaFallback.passage;
+    questions.push({
+      id: `${setId}_awa`,
+      taskId: setId,
+      exam,
+      section: 'awa',
+      format: 'short_answer',
+      paceSec: 360,
+      patternTag: 'gre_ai_mock_awa',
+      patternLabel: { ko: 'AI 전 영역 모의 · Analytical Writing (AWA)', en: 'AI All-Skills Mock · AWA Issue' },
+      subType: `AI Mock AWA (${modelUsed})`,
+      title: typeof awaObj.title === 'string' && awaObj.title.trim() ? awaObj.title.trim() : awaFallback.title,
+      passage: awaPrompt,
+      question: awaFallback.question,
+      correctAnswer: 'WRITING_COMPLETED',
+      evidenceSpan: awaFallback.evidenceSpan,
+      ruleTitle: { ko: 'GRE AWA 논증 구조', en: 'GRE AWA Argument Structure' },
+      ruleSummary: { ko: '명확한 입장·구체적 근거·반론 검토를 포함해 작성하세요.', en: 'Include clear thesis, reasons, and counterargument.' },
+      explanation: { ko: awaFallback.explanationKo, en: awaFallback.explanationEn },
+    });
+  } else {
+    // 1. Reading (RC)
+    const rcValid = validateGeneratedMcq(rawParsed?.reading) ?? seedPool[0].fallback;
+    questions.push({
+      id: `${setId}_rc`,
+      taskId: setId,
+      exam,
+      section: 'reading',
+      format: 'mcq',
+      paceSec: 90,
+      patternTag: `${exam}_ai_mock_rc`,
+      patternLabel: { ko: 'AI 전 영역 모의 · Reading (RC)', en: 'AI All-Skills Mock · Reading (RC)' },
+      subType: `AI Mock RC (${modelUsed})`,
+      title: rcValid.title,
+      passage: rcValid.passage,
+      question: rcValid.question,
+      choices: rcValid.choices,
+      correctAnswer: rcValid.correctAnswer,
+      evidenceSpan: rcValid.evidenceSpan,
+      ruleTitle: { ko: '실전 독해 근거 대조', en: 'Reading Evidence Check' },
+      ruleSummary: { ko: '본문 핵심 근거 구절과 정확히 일치하는 선지를 고르세요.', en: 'Match the exact evidence span.' },
+      explanation: { ko: rcValid.explanationKo, en: rcValid.explanationEn },
+    });
+
+    // 2. Listening (LC with spoken audioScript)
+    const lcRawObj = (rawParsed?.listening && typeof rawParsed.listening === 'object'
+      ? rawParsed.listening
+      : null) as Record<string, unknown> | null;
+    const lcValid = validateGeneratedMcq(lcRawObj);
+    const lcFallback = SECTION_FALLBACK_ITEMS.listening;
+    const lcAudioScript =
+      lcRawObj && typeof lcRawObj.audioScript === 'string' && lcRawObj.audioScript.trim().length >= 40
+        ? lcRawObj.audioScript.trim()
+        : lcFallback.audioScript!;
+    const lcFinal = lcValid ?? {
+      title: lcFallback.title,
+      passage: lcFallback.passage,
+      question: lcFallback.question,
+      choices: lcFallback.choices!,
+      correctAnswer: lcFallback.correctAnswer,
+      evidenceSpan: lcFallback.evidenceSpan,
+      explanationKo: lcFallback.explanationKo,
+      explanationEn: lcFallback.explanationEn,
+    };
+    questions.push({
+      id: `${setId}_lc`,
+      taskId: setId,
+      exam,
+      section: 'listening',
+      format: 'mcq',
+      paceSec: 90,
+      patternTag: `${exam}_ai_mock_lc`,
+      patternLabel: { ko: 'AI 전 영역 모의 · Listening (LC)', en: 'AI All-Skills Mock · Listening (LC)' },
+      subType: `AI Mock LC (${modelUsed})`,
+      title: lcFinal.title,
+      audioScript: lcAudioScript,
+      passage: lang === 'ko'
+        ? '[LC 음원 자동 재생] 위 음원을 듣고 핵심 내용·예외 조건을 파악한 뒤 답안을 선택하세요.'
+        : '[LC Audio Playing] Listen to the recording above and choose the best answer.',
+      question: lcFinal.question,
+      choices: lcFinal.choices,
+      correctAnswer: lcFinal.correctAnswer,
+      evidenceSpan: lcFinal.evidenceSpan,
+      ruleTitle: { ko: '청해 전환어·예외 포착', en: 'Listening Signpost & Exception' },
+      ruleSummary: { ko: '화자의 전환 표현(however, only) 뒤 핵심 조건을 잡으세요.', en: 'Focus on contrast signposts.' },
+      explanation: { ko: lcFinal.explanationKo, en: lcFinal.explanationEn },
+    });
+
+    // 3. Writing (WR)
+    const wrObj = (rawParsed?.writing && typeof rawParsed.writing === 'object' ? rawParsed.writing : {}) as {
+      title?: string;
+      prompt?: string;
+    };
+    const wrFallback = SECTION_FALLBACK_ITEMS.writing;
+    const wrPrompt =
+      typeof wrObj.prompt === 'string' && wrObj.prompt.trim().length >= 30
+        ? wrObj.prompt.trim()
+        : wrFallback.passage;
+    questions.push({
+      id: `${setId}_wr`,
+      taskId: setId,
+      exam,
+      section: 'writing',
+      format: 'short_answer',
+      paceSec: 300,
+      patternTag: `${exam}_ai_mock_wr`,
+      patternLabel: { ko: 'AI 전 영역 모의 · Writing (WR)', en: 'AI All-Skills Mock · Writing (WR)' },
+      subType: `AI Mock WR (${modelUsed})`,
+      title: typeof wrObj.title === 'string' && wrObj.title.trim() ? wrObj.title.trim() : wrFallback.title,
+      passage: wrPrompt,
+      question: wrFallback.question,
+      correctAnswer: 'WRITING_COMPLETED',
+      evidenceSpan: wrFallback.evidenceSpan,
+      ruleTitle: { ko: '실전 Writing 구성', en: 'Timed Writing Structure' },
+      ruleSummary: { ko: '입장 선언 → 구체적 근거 → 반론 수용 순으로 작성하세요.', en: 'State position, evidence, and concession.' },
+      explanation: { ko: wrFallback.explanationKo, en: wrFallback.explanationEn },
+    });
+
+    // 4. Speaking (SP with examiner audioScript)
+    const spObj = (rawParsed?.speaking && typeof rawParsed.speaking === 'object' ? rawParsed.speaking : {}) as {
+      title?: string;
+      audioScript?: string;
+      prompt?: string;
+    };
+    const spFallback = SECTION_FALLBACK_ITEMS.speaking;
+    const spAudio =
+      typeof spObj.audioScript === 'string' && spObj.audioScript.trim().length >= 25
+        ? spObj.audioScript.trim()
+        : spFallback.audioScript!;
+    questions.push({
+      id: `${setId}_sp`,
+      taskId: setId,
+      exam,
+      section: 'speaking',
+      format: 'short_answer',
+      paceSec: 120,
+      patternTag: `${exam}_ai_mock_sp`,
+      patternLabel: { ko: 'AI 전 영역 모의 · Speaking (SP)', en: 'AI All-Skills Mock · Speaking (SP)' },
+      subType: `AI Mock SP (${modelUsed})`,
+      title: typeof spObj.title === 'string' && spObj.title.trim() ? spObj.title.trim() : spFallback.title,
+      audioScript: spAudio,
+      passage:
+        typeof spObj.prompt === 'string' && spObj.prompt.trim().length >= 20
+          ? `${spAudio}\n\n${spObj.prompt.trim()}`
+          : `${spAudio}\n\n${spFallback.passage}`,
+      question: spFallback.question,
+      correctAnswer: 'SPEAKING_COMPLETED',
+      evidenceSpan: spFallback.evidenceSpan,
+      ruleTitle: { ko: '실전 Speaking 응답 구조', en: 'Timed Speaking Structure' },
+      ruleSummary: { ko: '결론 1문장 → 이유 1개 → 짧은 예시 순으로 답변하세요.', en: 'Lead with stance, 1 reason, and 1 brief example.' },
+      explanation: { ko: spFallback.explanationKo, en: spFallback.explanationEn },
+    });
+  }
 
   res.json({
     ok: true,
@@ -896,6 +1257,7 @@ Create exactly 3 distinct items covering: (1) Inference/Main Idea, (2) Contrast/
     modelUsed,
     setId,
     setTitle,
+    sectionsCovered: questions.map((q) => q.section),
     questions,
   });
 });

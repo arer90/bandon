@@ -119,15 +119,26 @@ export const MockExamView: React.FC<MockExamViewProps> = ({
     };
   }, [phase, idx]);
 
+  const evaluateMockResponse = (q: ExamQuestion, rawVal: string): boolean => {
+    const trimmed = rawVal.trim();
+    if (q.correctAnswer === 'WRITING_COMPLETED' || q.section === 'writing' || q.section === 'awa') {
+      const words = trimmed ? trimmed.split(/\s+/).length : 0;
+      return words >= 40;
+    }
+    if (q.correctAnswer === 'SPEAKING_COMPLETED' || q.section === 'speaking') {
+      const words = trimmed ? trimmed.split(/\s+/).length : 0;
+      return words >= 20;
+    }
+    if (q.format === 'short_answer') return isShortAnswerMatch(trimmed, q);
+    return trimmed.toLowerCase() === q.correctAnswer.trim().toLowerCase();
+  };
+
   // Auto-submit mock exam strictly when official countdown hits 00:00 (real exam behavior!)
   useEffect(() => {
     if (phase !== 'running' || remainSec > 0) return;
     const records: AttemptRecord[] = mockItems.map((q) => {
       const a = answers[q.id] ?? { val: '', sec: 0 };
-      const correct =
-        q.format === 'short_answer'
-          ? isShortAnswerMatch(a.val, q)
-          : a.val.trim().toLowerCase() === q.correctAnswer.trim().toLowerCase();
+      const correct = evaluateMockResponse(q, a.val);
       return {
         id: `mock_${Date.now()}_${q.id}`,
         timestamp: new Date().toLocaleTimeString('en-GB', { hour12: false }),
@@ -141,7 +152,7 @@ export const MockExamView: React.FC<MockExamViewProps> = ({
         correct,
         elapsedSec: Math.max(1, a.sec),
         paceLimitSec: q.paceSec,
-        userAnswer: a.val,
+        userAnswer: a.val || '(blank)',
         correctAnswer: q.correctAnswer,
       };
     });
@@ -247,10 +258,7 @@ export const MockExamView: React.FC<MockExamViewProps> = ({
     if (nextIndex === 'finish') {
       const records: AttemptRecord[] = mockItems.map((q) => {
         const entry = updated[q.id] ?? { val: '', sec: 1 };
-        const correct =
-          q.format === 'short_answer'
-            ? isShortAnswerMatch(entry.val, q)
-            : entry.val.trim() === q.correctAnswer;
+        const correct = evaluateMockResponse(q, entry.val);
         return {
           id: `mock_${Date.now()}_${selectedSet.setNumber}_${q.id}`,
           timestamp: new Date().toLocaleTimeString('en-GB', { hour12: false }),
@@ -316,11 +324,15 @@ export const MockExamView: React.FC<MockExamViewProps> = ({
                 )}
                 {generatingMock
                   ? lang === 'ko'
-                    ? 'AI 기출형 모의세트 생성 중...'
-                    : 'Generating AI Mock Set...'
-                  : lang === 'ko'
-                    ? '✨ AI 기출유형 새 모의고사 생성 (실전 동일 규칙)'
-                    : '✨ Generate AI Exam-Style Mock Set'}
+                    ? 'AI 전 영역 모의고사 생성 중...'
+                    : 'Generating All-Skills Mock...'
+                  : exam === 'gre'
+                    ? lang === 'ko'
+                      ? 'AI 전 영역 모의 생성 (VR·QR·AWA)'
+                      : 'Generate All-Skills Mock (VR·QR·AWA)'
+                    : lang === 'ko'
+                      ? 'AI 전 영역 모의 생성 (RC·LC·WR·SP)'
+                      : 'Generate All-Skills Mock (RC·LC·WR·SP)'}
               </button>
             </div>
           </div>
@@ -642,18 +654,56 @@ export const MockExamView: React.FC<MockExamViewProps> = ({
                     ))}
                   </div>
                 )}
-                <input
-                  type="text"
-                  value={currentVal}
-                  onChange={(e) =>
-                    setAnswers((prev) => ({
-                      ...prev,
-                      [current.id]: { val: e.target.value, sec: prev[current.id]?.sec ?? 0 },
-                    }))
-                  }
-                  placeholder={lang === 'ko' ? '답안을 입력하세요...' : 'Type your answer...'}
-                  className="w-full rounded border border-stone-400 bg-white px-3 py-2 font-mono text-sm"
-                />
+                {(current.section === 'writing' ||
+                  current.section === 'speaking' ||
+                  current.section === 'awa' ||
+                  current.correctAnswer === 'WRITING_COMPLETED' ||
+                  current.correctAnswer === 'SPEAKING_COMPLETED') ? (
+                  <div className="space-y-2">
+                    <textarea
+                      rows={9}
+                      value={currentVal}
+                      onChange={(e) =>
+                        setAnswers((prev) => ({
+                          ...prev,
+                          [current.id]: { val: e.target.value, sec: prev[current.id]?.sec ?? 0 },
+                        }))
+                      }
+                      placeholder={
+                        current.section === 'speaking'
+                          ? lang === 'ko'
+                            ? '면접관 질문에 대한 영어 답변 스크립트를 작성하세요 (최소 20단어 이상 권장)...'
+                            : 'Type your spoken response outline in English (20+ words)...'
+                          : lang === 'ko'
+                            ? '실전 에세이 답안을 영어로 작성하세요 (무힌트 엄격 시험 모드 · 최소 40단어 이상 권장)...'
+                            : 'Compose your timed essay in English (strict exam mode · 40+ words)...'
+                      }
+                      className="w-full rounded-lg border border-stone-300 bg-white px-3.5 py-2.5 text-sm leading-relaxed text-stone-900 focus:border-[#1B365D] focus:outline-none"
+                    />
+                    <div className="flex items-center justify-between text-[11px] text-stone-500">
+                      <span>
+                        {lang === 'ko' ? '실전 엄격 모드 (힌트·사전 비활성)' : 'Strict Exam Mode (No hints)'}
+                      </span>
+                      <span className="font-mono font-semibold text-stone-700">
+                        {currentVal.trim() ? currentVal.trim().split(/\s+/).length : 0}{' '}
+                        {lang === 'ko' ? '단어' : 'words'}
+                      </span>
+                    </div>
+                  </div>
+                ) : (
+                  <input
+                    type="text"
+                    value={currentVal}
+                    onChange={(e) =>
+                      setAnswers((prev) => ({
+                        ...prev,
+                        [current.id]: { val: e.target.value, sec: prev[current.id]?.sec ?? 0 },
+                      }))
+                    }
+                    placeholder={lang === 'ko' ? '답안을 입력하세요...' : 'Type your answer...'}
+                    className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 font-mono text-sm focus:border-[#1B365D] focus:outline-none"
+                  />
+                )}
               </div>
             )}
           </div>

@@ -9,6 +9,7 @@ import {
   Minimize2,
   Moon,
   RotateCcw,
+  Settings,
   Sun,
   User as UserIcon,
 } from 'lucide-react';
@@ -40,6 +41,7 @@ import { ExamOnboardingView } from './components/ExamOnboardingView';
 import { DashboardView } from './components/DashboardView';
 import { AccountAuthModal } from './components/AccountAuthModal';
 import { MicroSprintModal } from './components/MicroSprintModal';
+import { getAiRuntimePrefs } from './engines/aiRuntimePrefs';
 import {
   getSupabaseClient,
   pullCloudUserState,
@@ -114,6 +116,9 @@ export default function App() {
   const [focusMode, setFocusMode] = useState<boolean>(false);
   const [serverWaking, setServerWaking] = useState<boolean>(false);
   const [authModalOpen, setAuthModalOpen] = useState<boolean>(false);
+  const [authModalTab, setAuthModalTab] = useState<'account' | 'ai_engine'>('account');
+  const [prefsOpen, setPrefsOpen] = useState<boolean>(false);
+  const [aiPrefsTick, setAiPrefsTick] = useState<number>(0);
   const [sprintOpen, setSprintOpen] = useState<boolean>(false);
   const [cloudUser, setCloudUser] = useState<User | null>(null);
   const [syncStatus, setSyncStatus] = useState<string | null>(null);
@@ -371,40 +376,37 @@ export default function App() {
     labelEn: string;
     Icon: React.ComponentType<{ className?: string }>;
   }[] = [
-    { id: 'board', labelKo: '개인 보드', labelEn: 'Personal Board', Icon: LayoutDashboard },
-    { id: 'practice', labelKo: '실전 학습', labelEn: 'Section Practice', Icon: FileText },
-    { id: 'mock', labelKo: '모의고사 (10세트)', labelEn: 'Mock Exams (10)', Icon: ClipboardCheck },
-    { id: 'prescription', labelKo: '취약점 처방', labelEn: 'Prescriptions', Icon: BookOpen },
+    { id: 'board', labelKo: '홈', labelEn: 'Home', Icon: LayoutDashboard },
+    { id: 'practice', labelKo: '실전 학습', labelEn: 'Practice', Icon: FileText },
+    { id: 'mock', labelKo: '모의고사', labelEn: 'Mock Exam', Icon: ClipboardCheck },
+    { id: 'prescription', labelKo: '약점 처방', labelEn: 'Clinic', Icon: BookOpen },
   ];
 
   return (
-    <div className="min-h-screen bg-[#F7F6F2] text-stone-900 transition-colors">
-      {/* Clean Top Header */}
-      <header className="sticky top-0 z-30 border-b border-stone-300 bg-white">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-2.5">
-          <div className="flex flex-wrap items-center gap-5">
+    <div className="min-h-screen bg-[#F7F6F3] text-stone-900 transition-colors">
+      {/* Minimalist Luxury Top Header */}
+      <header className="sticky top-0 z-30 border-b border-stone-200/80 bg-white/90 backdrop-blur-md">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
+          <div className="flex flex-wrap items-center gap-6">
             <button
               type="button"
               onClick={() => {
                 setRunningDiagnostic(false);
                 setExamSelected(false);
               }}
-              className="flex items-center gap-2"
+              className="flex items-center gap-2.5"
               title={lang === 'ko' ? '시험 선택 첫 화면으로 이동' : 'Back to Exam Selection Home'}
             >
-              <div className="flex h-7 w-7 items-center justify-center rounded bg-[#1B365D] font-serif text-sm font-bold text-white">
+              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#1B365D] font-serif text-sm font-bold text-white shadow-sm">
                 B
               </div>
-              <span className="font-serif text-base font-bold tracking-tight text-stone-900">
-                BandOn Demo
-              </span>
-              <span className="rounded border border-amber-400/70 bg-amber-50 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase text-amber-900">
-                PREVIEW
+              <span className="font-serif text-[17px] font-bold tracking-tight text-stone-900">
+                BandOn
               </span>
             </button>
 
             {examSelected && !runningDiagnostic && !focusMode && (
-              <nav className="flex items-center gap-1">
+              <nav className="flex items-center gap-1 rounded-lg bg-stone-100/90 p-1">
                 {navItems.map(({ id, labelKo, labelEn, Icon }) => {
                   const active = activeTab === id;
                   return (
@@ -412,10 +414,10 @@ export default function App() {
                       key={id}
                       type="button"
                       onClick={() => setActiveTab(id)}
-                      className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-xs font-semibold transition ${
+                      className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
                         active
-                          ? 'bg-[#1B365D] text-white'
-                          : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900'
+                          ? 'bg-white text-[#1B365D] shadow-sm'
+                          : 'text-stone-600 hover:text-stone-900'
                       }`}
                     >
                       <Icon className="h-3.5 w-3.5" />
@@ -426,52 +428,27 @@ export default function App() {
               </nav>
             )}
             {focusMode && (
-              <span className="rounded bg-[#EFF4FA] px-2.5 py-1 text-[11px] font-bold text-[#1B365D]">
-                {lang === 'ko' ? '집중 시험 모드 (방해 요소 숨김)' : 'Calm Focus Mode'}
+              <span className="rounded-full bg-[#EFF4FA] px-3 py-1 text-[11px] font-semibold text-[#1B365D]">
+                {lang === 'ko' ? '집중 시험 모드' : 'Focus Mode'}
               </span>
             )}
           </div>
 
-          {/* Right Controls: Focus Mode Toggle, Exam Badge, Top-2 Models, Theme, Lang, Font */}
-          <div className="flex flex-wrap items-center gap-2">
+          {/* Right Controls: Clean 4-Element Executive Bar (Exam · AI · Account · Settings Popover) */}
+          <div className="relative flex flex-wrap items-center gap-2">
             {examSelected && !runningDiagnostic && (activeTab === 'practice' || activeTab === 'mock') && (
               <button
                 type="button"
                 onClick={() => setFocusMode((v) => !v)}
-                className={`inline-flex items-center gap-1 rounded border px-2.5 py-1 text-[11px] font-semibold transition ${
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition ${
                   focusMode
                     ? 'border-[#1B365D] bg-[#1B365D] text-white'
-                    : 'border-stone-300 bg-white text-stone-700 hover:bg-stone-50'
+                    : 'border-stone-200 bg-white text-stone-700 hover:border-stone-300'
                 }`}
-                title={lang === 'ko' ? '풀이 집중 모드 전환' : 'Toggle Calm Focus Mode'}
+                title={lang === 'ko' ? '풀이 집중 모드 전환' : 'Toggle Focus Mode'}
               >
                 {focusMode ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-                {focusMode
-                  ? lang === 'ko'
-                    ? '집중 해제'
-                    : 'Exit Focus'
-                  : lang === 'ko'
-                    ? '집중 모드'
-                    : 'Focus Mode'}
-              </button>
-            )}
-            {examSelected && !focusMode && (
-              <button
-                type="button"
-                onClick={() => setAuthModalOpen(true)}
-                className={`inline-flex items-center gap-1 rounded border px-2.5 py-1 text-[11px] font-semibold transition ${
-                  cloudUser
-                    ? 'border-emerald-400 bg-emerald-50 text-emerald-900'
-                    : 'border-stone-300 bg-white text-stone-700 hover:bg-stone-50'
-                }`}
-                title={lang === 'ko' ? '계정 로그인 · 클라우드 동기화 · 구독 CLI/BYOK 설정' : 'Account & AI Engine'}
-              >
-                <UserIcon className="h-3.5 w-3.5" />
-                {cloudUser
-                  ? cloudUser.email?.split('@')[0]
-                  : lang === 'ko'
-                    ? '계정 · AI'
-                    : 'Account · AI'}
+                {focusMode ? (lang === 'ko' ? '집중 해제' : 'Exit') : lang === 'ko' ? '집중' : 'Focus'}
               </button>
             )}
             {examSelected && !focusMode && (
@@ -482,7 +459,7 @@ export default function App() {
                   setFocusSections([]);
                   setRunningDiagnostic(false);
                 }}
-                className="rounded border border-stone-300 bg-white px-2.5 py-1 text-xs font-bold text-stone-900"
+                className="rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-stone-900 hover:border-stone-300"
               >
                 <option value="ielts">IELTS</option>
                 <option value="toefl2026">TOEFL 2026</option>
@@ -490,106 +467,204 @@ export default function App() {
               </select>
             )}
 
-            {/* Strictly Top-2 Local Models ONLY */}
-            <div className="inline-flex items-center rounded border border-stone-300 bg-stone-50 p-0.5 text-[11px]">
-              <span
-                className={`mx-1.5 h-2 w-2 rounded-full ${
-                  localLlmStatus?.online ? 'bg-emerald-600' : 'bg-stone-400'
-                }`}
-                title={localLlmStatus?.online ? 'Ollama Online' : 'Ollama Offline'}
-              />
-              <button
-                type="button"
-                onClick={() => setSelectedModel('qwen3:8b')}
-                className={`rounded px-2 py-0.5 font-mono font-semibold ${
-                  selectedModel === 'qwen3:8b'
-                    ? 'bg-white text-stone-900 shadow-sm'
-                    : 'text-stone-500'
-                }`}
-              >
-                qwen3:8b
-              </button>
-              <button
-                type="button"
-                onClick={() => setSelectedModel('gpt-oss:20b')}
-                className={`rounded px-2 py-0.5 font-mono font-semibold ${
-                  selectedModel === 'gpt-oss:20b'
-                    ? 'bg-white text-stone-900 shadow-sm'
-                    : 'text-stone-500'
-                }`}
-              >
-                gpt-oss:20b
-              </button>
-            </div>
+            {/* Clean AI Engine Pill */}
+            {(() => {
+              void aiPrefsTick;
+              const prefs = getAiRuntimePrefs();
+              const customLabel = prefs.localCli
+                ? prefs.localCli.toUpperCase()
+                : prefs.byokProvider && prefs.byokApiKey
+                  ? prefs.byokProvider.toUpperCase()
+                  : null;
+              return (
+                <div className="inline-flex items-center rounded-lg border border-stone-200 bg-stone-50/90 p-0.5 text-[11px]">
+                  <span
+                    className={`mx-1.5 h-1.5 w-1.5 rounded-full ${
+                      localLlmStatus?.online || customLabel ? 'bg-emerald-500' : 'bg-stone-400'
+                    }`}
+                    title={localLlmStatus?.online ? 'AI Ready' : 'AI Connecting'}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setSelectedModel('qwen3:8b')}
+                    className={`rounded-md px-2 py-1 font-semibold transition ${
+                      !customLabel && selectedModel === 'qwen3:8b'
+                        ? 'bg-white text-stone-900 shadow-sm'
+                        : 'text-stone-500 hover:text-stone-800'
+                    }`}
+                  >
+                    {lang === 'ko' ? '빠른 AI' : 'Fast'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedModel('gpt-oss:20b')}
+                    className={`rounded-md px-2 py-1 font-semibold transition ${
+                      !customLabel && selectedModel === 'gpt-oss:20b'
+                        ? 'bg-white text-stone-900 shadow-sm'
+                        : 'text-stone-500 hover:text-stone-800'
+                    }`}
+                  >
+                    {lang === 'ko' ? '심층 AI' : 'Deep'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthModalTab('ai_engine');
+                      setAuthModalOpen(true);
+                    }}
+                    className={`ml-0.5 rounded-md px-2 py-1 font-semibold transition ${
+                      customLabel
+                        ? 'bg-[#1B365D] text-white'
+                        : 'text-[#1B365D] hover:bg-white'
+                    }`}
+                    title={lang === 'ko' ? 'ChatGPT · Claude · Gemini · MCP 연동' : 'Connect GPT / Claude / Gemini / MCP'}
+                  >
+                    {customLabel ? `✓ ${customLabel}` : lang === 'ko' ? '+ 외부 AI' : '+ Connect AI'}
+                  </button>
+                </div>
+              );
+            })()}
 
-            {/* Reset Local Browser Storage (Useful on shared PCs or restarting demo) */}
+            {examSelected && !focusMode && (
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthModalTab('account');
+                  setAuthModalOpen(true);
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+                  cloudUser
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                    : 'border-stone-200 bg-white text-stone-700 hover:border-stone-300'
+                }`}
+                title={lang === 'ko' ? '계정 동기화 · 백업' : 'Account & Backup'}
+              >
+                <UserIcon className="h-3.5 w-3.5" />
+                {cloudUser ? cloudUser.email?.split('@')[0] : lang === 'ko' ? '계정' : 'Account'}
+              </button>
+            )}
+
+            {/* Single Sleek Settings Popover (Theme · Language · Font Size · Reset) */}
             <button
               type="button"
-              onClick={handleResetAllLocalData}
-              className="inline-flex items-center gap-1 rounded border border-stone-300 bg-white px-2.5 py-1 text-xs font-semibold text-stone-700 hover:border-rose-400 hover:text-rose-800"
-              title={lang === 'ko' ? '로컬 기록 전체 초기화 및 첫 화면으로' : 'Reset all local browser data'}
+              onClick={() => setPrefsOpen((v) => !v)}
+              className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition ${
+                prefsOpen
+                  ? 'border-[#1B365D] bg-[#EFF4FA] text-[#1B365D]'
+                  : 'border-stone-200 bg-white text-stone-600 hover:border-stone-300 hover:text-stone-900'
+              }`}
+              title={lang === 'ko' ? '화면 및 환경 설정' : 'Display & Preferences'}
+              aria-label="Settings"
             >
-              <RotateCcw className="h-3.5 w-3.5" />
-              {lang === 'ko' ? '초기화' : 'Reset'}
+              <Settings className="h-4 w-4" />
             </button>
 
-            {/* True High-Contrast Light / Dark Mode Switch */}
-            <button
-              type="button"
-              onClick={() => setDarkMode((d) => !d)}
-              className="inline-flex items-center gap-1 rounded border border-stone-300 bg-white px-2.5 py-1 text-xs font-semibold text-stone-800 hover:bg-stone-100"
-              title="Toggle Light / Dark Mode"
-            >
-              {darkMode ? (
-                <>
-                  <Sun className="h-3.5 w-3.5 text-amber-400" />
-                  {lang === 'ko' ? '밝음' : 'Light'}
-                </>
-              ) : (
-                <>
-                  <Moon className="h-3.5 w-3.5 text-stone-700" />
-                  {lang === 'ko' ? '어둠' : 'Dark'}
-                </>
-              )}
-            </button>
+            {prefsOpen && (
+              <>
+                <div
+                  className="fixed inset-0 z-40"
+                  onClick={() => setPrefsOpen(false)}
+                />
+                <div className="absolute right-0 top-11 z-50 w-60 rounded-xl border border-stone-200 bg-white p-3.5 text-xs shadow-xl">
+                  <div className="mb-2.5 text-[11px] font-bold uppercase tracking-wider text-stone-400">
+                    {lang === 'ko' ? '화면 · 환경 설정' : 'Preferences'}
+                  </div>
 
-            <div className="inline-flex rounded border border-stone-300 bg-stone-50 p-0.5 text-[11px] font-semibold">
-              <button
-                type="button"
-                onClick={() => setLang('ko')}
-                className={`rounded px-2 py-0.5 ${
-                  lang === 'ko' ? 'bg-white text-stone-900 shadow-sm' : 'text-stone-500'
-                }`}
-              >
-                KO
-              </button>
-              <button
-                type="button"
-                onClick={() => setLang('en')}
-                className={`rounded px-2 py-0.5 ${
-                  lang === 'en' ? 'bg-white text-stone-900 shadow-sm' : 'text-stone-500'
-                }`}
-              >
-                EN
-              </button>
-            </div>
+                  {/* Theme */}
+                  <div className="flex items-center justify-between py-1.5">
+                    <span className="font-medium text-stone-700">
+                      {lang === 'ko' ? '화면 테마' : 'Theme'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setDarkMode((d) => !d)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 font-semibold text-stone-800 hover:bg-stone-100"
+                    >
+                      {darkMode ? (
+                        <>
+                          <Sun className="h-3.5 w-3.5 text-amber-500" />
+                          {lang === 'ko' ? '라이트' : 'Light'}
+                        </>
+                      ) : (
+                        <>
+                          <Moon className="h-3.5 w-3.5 text-stone-600" />
+                          {lang === 'ko' ? '다크' : 'Dark'}
+                        </>
+                      )}
+                    </button>
+                  </div>
 
-            <div className="inline-flex items-center rounded border border-stone-300 bg-white text-[11px] font-semibold">
-              <button
-                type="button"
-                onClick={() => setFontScale((s) => Math.max(0.9, Number((s - 0.1).toFixed(1))))}
-                className="px-2 py-1 text-stone-700"
-              >
-                A-
-              </button>
-              <button
-                type="button"
-                onClick={() => setFontScale((s) => Math.min(1.2, Number((s + 0.1).toFixed(1))))}
-                className="border-l border-stone-200 px-2 py-1 text-stone-700"
-              >
-                A+
-              </button>
-            </div>
+                  {/* Language */}
+                  <div className="flex items-center justify-between py-1.5">
+                    <span className="font-medium text-stone-700">
+                      {lang === 'ko' ? '언어' : 'Language'}
+                    </span>
+                    <div className="inline-flex rounded-lg border border-stone-200 bg-stone-50 p-0.5 text-[11px] font-semibold">
+                      <button
+                        type="button"
+                        onClick={() => setLang('ko')}
+                        className={`rounded-md px-2 py-0.5 ${
+                          lang === 'ko' ? 'bg-white text-stone-900 shadow-sm' : 'text-stone-500'
+                        }`}
+                      >
+                        한국어
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLang('en')}
+                        className={`rounded-md px-2 py-0.5 ${
+                          lang === 'en' ? 'bg-white text-stone-900 shadow-sm' : 'text-stone-500'
+                        }`}
+                      >
+                        EN
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Font Scale */}
+                  <div className="flex items-center justify-between py-1.5">
+                    <span className="font-medium text-stone-700">
+                      {lang === 'ko' ? '글자 크기' : 'Text Size'}
+                    </span>
+                    <div className="inline-flex items-center rounded-lg border border-stone-200 bg-stone-50 text-[11px] font-semibold">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFontScale((s) => Math.max(0.9, Number((s - 0.1).toFixed(1))))
+                        }
+                        className="px-2.5 py-1 text-stone-700 hover:text-stone-900"
+                      >
+                        A-
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFontScale((s) => Math.min(1.2, Number((s + 0.1).toFixed(1))))
+                        }
+                        className="border-l border-stone-200 px-2.5 py-1 text-stone-700 hover:text-stone-900"
+                      >
+                        A+
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Reset */}
+                  <div className="mt-2 border-t border-stone-200 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPrefsOpen(false);
+                        handleResetAllLocalData();
+                      }}
+                      className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-stone-200 px-2.5 py-1.5 font-semibold text-stone-600 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      {lang === 'ko' ? '학습 기록 초기화' : 'Reset Local Data'}
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
           </div>
         </div>
       </header>
@@ -752,6 +827,7 @@ export default function App() {
       <AccountAuthModal
         lang={lang}
         open={authModalOpen}
+        initialTab={authModalTab}
         onClose={() => setAuthModalOpen(false)}
         user={cloudUser}
         syncStatus={syncStatus}
@@ -760,6 +836,7 @@ export default function App() {
         onExportBackup={handleExportLocalBackup}
         onImportBackup={handleImportLocalBackup}
         onUserChanged={(u) => setCloudUser(u)}
+        onAiPrefsChanged={() => setAiPrefsTick((t) => t + 1)}
       />
 
       {/* Santa-Style 3-Minute IRT Adaptive Micro-Sprint Modal */}

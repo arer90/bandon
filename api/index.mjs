@@ -4371,11 +4371,78 @@ var OPEN_CONTENT_SEEDS = {
     }
   ]
 };
+var SECTION_FALLBACK_ITEMS = {
+  listening: {
+    title: "Campus Library Archive Renovation Briefing (BandOn Original LC)",
+    audioScript: "Advisor: Welcome back to the science library orientation. Starting next Monday, the third-floor microform archive will close for six weeks while we install humidity-controlled shelving. Students researching historical climate logs do not need to wait until reopening, however\u2014every ledger from 1920 to 1985 has already been digitized and can be accessed through the campus repository using your student ID. Only the fragile glass-plate maps will remain temporarily unavailable until the climate unit passes inspection.",
+    passage: "[Listening Audio Active] Play the campus announcement above. Note the exception mentioned at the end regarding which materials remain unavailable.",
+    question: "What does the advisor say about the historical climate ledgers from 1920 to 1985?",
+    choices: [
+      { key: "A", text: "They will be completely inaccessible for six weeks during renovation." },
+      { key: "B", text: "They have already been digitized and are available online via student ID." },
+      { key: "C", text: "They were damaged by humidity and moved to another campus." },
+      { key: "D", text: "They can only be viewed alongside the fragile glass-plate maps." }
+    ],
+    correctAnswer: "B",
+    evidenceSpan: "every ledger from 1920 to 1985 has already been digitized and can be accessed through the campus repository",
+    explanationKo: "\uC548\uB0B4\uC790\uB294 1920~1985\uB144 \uAE30\uD6C4 \uAE30\uB85D\uBD80\uAC00 \uC774\uBBF8 \uB514\uC9C0\uD138\uD654\uB418\uC5B4 \uD559\uC0DD ID\uB85C \uC628\uB77C\uC778 \uC800\uC7A5\uC18C\uC5D0\uC11C \uC5F4\uB78C \uAC00\uB2A5\uD558\uB2E4\uACE0 \uB9D0\uD588\uC2B5\uB2C8\uB2E4(\uC720\uB9AC\uD310 \uC9C0\uB3C4\uB9CC \uC77C\uC2DC \uC5F4\uB78C \uBD88\uAC00).",
+    explanationEn: "The advisor states that all 1920\u20131985 climate ledgers are already digitized and accessible online; only glass-plate maps remain temporarily unavailable.",
+    format: "mcq"
+  },
+  quant: {
+    title: "Quantitative Comparison \xB7 Compound Growth Bounds (BandOn Original QR)",
+    passage: "A municipal solar microgrid generates k kilowatt-hours in Year 1, where k > 100. In Year 2, output increases by 20 percent. In Year 3, output decreases by 20 percent from its Year 2 level.\n\nQuantity A: The microgrid output in Year 3.\nQuantity B: k",
+    question: "Compare Quantity A and Quantity B based on the information given.",
+    choices: [
+      { key: "A", text: "Quantity A is greater." },
+      { key: "B", text: "Quantity B is greater." },
+      { key: "C", text: "The two quantities are equal." },
+      { key: "D", text: "The relationship cannot be determined from the information given." }
+    ],
+    correctAnswer: "B",
+    evidenceSpan: "1.20k \xD7 0.80 = 0.96k < k for all k > 0",
+    explanationKo: "20% \uC99D\uAC00 \uD6C4 20% \uAC10\uC18C\uD558\uBA74 k \xD7 1.2 \xD7 0.8 = 0.96k\uAC00 \uB429\uB2C8\uB2E4. k > 100(\uC591\uC218)\uC774\uBBC0\uB85C 0.96k < k, \uC989 Quantity B\uAC00 \uD56D\uC0C1 \uB354 \uD07D\uB2C8\uB2E4.",
+    explanationEn: "A 20% increase followed by a 20% decrease yields 1.20 \xD7 0.80 \xD7 k = 0.96k. Because k > 100, 0.96k < k, so Quantity B is always greater.",
+    format: "mcq"
+  },
+  writing: {
+    title: "Academic Discussion \xB7 AI Tutors vs. Seminar Feedback (BandOn Original WR)",
+    passage: 'Your professor asks the class: "Universities increasingly offer 24/7 AI writing tutors alongside traditional professor office hours. Some argue AI tools democratize feedback for students who hesitate to visit office hours, while others worry students may skip deep critical dialogue with instructors. Which approach should universities prioritize funding, and why?"\n\nWrite a structured response (recommended 100\u2013160 words) stating your position, one concrete example, and one concession/rebuttal.',
+    question: "Write your timed Writing response below (strict exam mode: no hints).",
+    correctAnswer: "WRITING_COMPLETED",
+    evidenceSpan: "Evaluated on thesis clarity, concrete example, and response length (min 40 words in mini-mock).",
+    explanationKo: "\uBAA8\uC758\uACE0\uC0AC Writing \uB2F5\uC548\uC774 \uC81C\uCD9C\uB418\uC5C8\uC2B5\uB2C8\uB2E4. \uC2E4\uC804 \uD559\uC2B5 \u2192 Writing \uD0ED\uC5D0\uC11C \uBB38\uC7A5\uBCC4 AI \uCCA8\uC0AD\uACFC Diff \uAD50\uC815\uC744 \uBC1B\uC544\uBCF4\uC138\uC694.",
+    explanationEn: "Timed Writing response recorded. Visit Section Practice \u2192 Writing for full sentence-level rubric scoring & inline diff.",
+    format: "short_answer"
+  },
+  speaking: {
+    title: "Virtual Interview \xB7 Remote Work & Urban Transit (BandOn Original SP)",
+    audioScript: "Examiner: Many cities are redesigning public transit schedules now that hybrid and remote work are common. Do you think cities should invest more in off-peak neighborhood buses or keep prioritizing peak-hour express commuter rail? Explain your view with one specific reason.",
+    passage: "[Examiner Prompt Audio Active] Listen to the examiner question above. In this timed CBT mock, type or dictate your spoken response outline (recommended 35\u201380 words, clear position + 1 concrete reason).",
+    question: "Enter your spoken response transcript below (strict timed exam mode).",
+    correctAnswer: "SPEAKING_COMPLETED",
+    evidenceSpan: "Evaluated on clear stance, coherent reasoning, and spoken completeness (min 20 words in mini-mock).",
+    explanationKo: "\uBAA8\uC758\uACE0\uC0AC Speaking \uB2F5\uC548\uC774 \uAE30\uB85D\uB418\uC5C8\uC2B5\uB2C8\uB2E4. \uC2E4\uC804 \uD559\uC2B5 \u2192 Speaking \uC2A4\uD29C\uB514\uC624\uC5D0\uC11C \uC74C\uC131 \uB179\uC74C\uACFC \uC5B5\uC591\xB7\uC720\uCC3D\uC131 \uCF54\uCE6D\uC744 \uC774\uC5B4\uAC00\uC138\uC694.",
+    explanationEn: "Timed Speaking transcript recorded. Continue in Practice \u2192 Speaking Studio for live voice scoring and stress coaching.",
+    format: "short_answer"
+  },
+  awa: {
+    title: "GRE Analytical Writing \xB7 Issue Task (BandOn Original AWA)",
+    passage: 'Issue Statement: "Governments should allocate public research funding primarily to projects with demonstrable short-term economic benefits rather than open-ended basic science."\n\nWrite a concise, well-reasoned Issue essay (recommended 120\u2013220 words) evaluating the complexities of this claim, addressing a strong counterargument, and supporting your thesis with concrete reasoning.',
+    question: "Compose your timed GRE AWA Issue response below (strict exam mode).",
+    correctAnswer: "WRITING_COMPLETED",
+    evidenceSpan: "Evaluated on thesis complexity, counterargument acknowledgment, and essay length (min 50 words in mini-mock).",
+    explanationKo: "GRE AWA \uC5D0\uC138\uC774\uAC00 \uAE30\uB85D\uB418\uC5C8\uC2B5\uB2C8\uB2E4. \uC2E4\uC804 \uD559\uC2B5 \u2192 AWA \uD0ED\uC5D0\uC11C 6\uC810 \uCC99\uB3C4 \uB8E8\uBE0C\uB9AD \uC815\uBC00 \uCC44\uC810\uC744 \uBC1B\uC544\uBCF4\uC138\uC694.",
+    explanationEn: "Timed GRE AWA response recorded. Visit Section Practice \u2192 AWA for full 0\u20136 rubric grading and diff feedback.",
+    format: "short_answer"
+  }
+};
 app.post("/api/v1/open-content/generate-item", async (req, res) => {
   const exam = String(req.body?.exam ?? "toefl2026");
   const section = String(req.body?.section ?? (exam === "gre" ? "verbal" : "reading"));
   const model = req.body?.model === "gpt-oss:20b" ? "gpt-oss:20b" : "qwen3:8b";
   const lang = req.body?.lang === "en" ? "en" : "ko";
+  const count = Math.min(3, Math.max(1, Number(req.body?.count ?? 1) || 1));
   const targetPattern = maskPII(String(req.body?.targetPattern ?? "").trim()).sanitizedText;
   const missedTopic = maskPII(String(req.body?.missedTopic ?? "").trim()).sanitizedText;
   const overrides = extractRequestAiOverrides(req);
@@ -4387,7 +4454,7 @@ app.post("/api/v1/open-content/generate-item", async (req, res) => {
     clientKey: req.ip || "local",
     route: "/api/v1/open-content/generate-item",
     exam,
-    rawInput: `${exam} ${section} ${targetPattern} ${missedTopic}`
+    rawInput: `${exam} ${section} ${count} ${targetPattern} ${missedTopic}`
   });
   if (!gw.ok) {
     res.status(gw.statusCode).json({ ok: false, error: gw.error });
@@ -4400,18 +4467,28 @@ app.post("/api/v1/open-content/generate-item", async (req, res) => {
     res.status(403).json({ ok: false, error: licenseVerdict.reasonEn });
     return;
   }
-  const sysPrompt = `You create original, copyright-free ${exam.toUpperCase()} ${section.toUpperCase()} multiple-choice practice questions inspired ONLY by public-domain/CC-BY-4.0 academic topics (never copy copyrighted articles).
-Return ONLY valid JSON with keys:
-- title (string, concise English title)
-- passage (string, 100-140 words original academic English paragraph)
-- question (string, clear exam-style question)
-- choices (array of 4 objects: [{"key":"A","text":"..."},{"key":"B","text":"..."},{"key":"C","text":"..."},{"key":"D","text":"..."}])
-- correctAnswer ("A" | "B" | "C" | "D")
-- evidenceSpan (exact short quote from passage proving the answer)
-- explanationKo (concise Korean explanation, 1-2 sentences)
-- explanationEn (concise English explanation, 1-2 sentences)`;
-  const userPrompt = targetPattern ? `Create 1 brand-new original ${exam.toUpperCase()} ${section} practice item specifically targeting the learner's missed question pattern: "${targetPattern}"${missedTopic ? ` (different fresh topic from "${missedTopic}")` : ""}. Use an open CC BY 4.0 / Public Domain academic theme like "${seed.topic}". Ensure ONLY ONE choice is unequivocally correct.` : `Create 1 brand-new original ${exam.toUpperCase()} ${section} practice item on this CC BY 4.0 / Public Domain topic: "${seed.topic}". Ensure ONLY ONE choice is unequivocally correct.`;
-  let generated = null;
+  const isListening = section === "listening";
+  const isQuant = section === "quant";
+  const itemSchemaDesc = isListening ? `{"title":"concise title","audioScript":"80-115 word natural spoken campus dialogue or mini-lecture","passage":"1-sentence listening instruction","question":"...","choices":[{"key":"A","text":"..."},{"key":"B","text":"..."},{"key":"C","text":"..."},{"key":"D","text":"..."}],"correctAnswer":"A","evidenceSpan":"exact short quote from audioScript","explanationKo":"1-2 sentence Korean explanation","explanationEn":"1-2 sentence English explanation"}` : isQuant ? `{"title":"concise GRE Quant title","passage":"clear original math problem or Quantitative Comparison (Quantity A vs Quantity B)","question":"...","choices":[{"key":"A","text":"..."},{"key":"B","text":"..."},{"key":"C","text":"..."},{"key":"D","text":"..."}],"correctAnswer":"A","evidenceSpan":"concise algebraic proof","explanationKo":"1-2 sentence Korean explanation","explanationEn":"1-2 sentence English explanation"}` : `{"title":"concise title","passage":"100-140 word original academic English paragraph","question":"...","choices":[{"key":"A","text":"..."},{"key":"B","text":"..."},{"key":"C","text":"..."},{"key":"D","text":"..."}],"correctAnswer":"A","evidenceSpan":"exact short quote from passage","explanationKo":"1-2 sentence Korean explanation","explanationEn":"1-2 sentence English explanation"}`;
+  const sysPrompt = count > 1 ? `You create ${count} original, copyright-free ${exam.toUpperCase()} ${section.toUpperCase()} multiple-choice practice questions inspired ONLY by public-domain/CC-BY-4.0 academic topics (never copy copyrighted articles).
+Return ONLY valid JSON: {"items": [${itemSchemaDesc}, ...]} with exactly ${count} distinct items across varied sub-types.` : `You create 1 original, copyright-free ${exam.toUpperCase()} ${section.toUpperCase()} multiple-choice practice question inspired ONLY by public-domain/CC-BY-4.0 academic topics (never copy copyrighted articles).
+Return ONLY valid JSON matching: ${itemSchemaDesc}`;
+  const userPrompt = targetPattern ? `Create ${count} brand-new original ${exam.toUpperCase()} ${section} practice item(s) specifically targeting the learner's missed question pattern: "${targetPattern}"${missedTopic ? ` (different fresh topic from "${missedTopic}")` : ""}. Use open CC BY 4.0 / Public Domain academic themes like "${seed.topic}". Ensure ONLY ONE choice is unequivocally correct.` : `Create ${count} brand-new original ${exam.toUpperCase()} ${section} practice item(s) on open CC BY 4.0 / Public Domain topics like "${seed.topic}". Ensure ONLY ONE choice is unequivocally correct.`;
+  const extractValidatedItems = (parsed) => {
+    if (!parsed || typeof parsed !== "object") return [];
+    const obj = parsed;
+    const rawList = Array.isArray(obj.items) ? obj.items : [parsed];
+    const out = [];
+    for (const raw of rawList) {
+      const v = validateGeneratedMcq(raw);
+      if (v) {
+        const audioScript = raw && typeof raw === "object" && typeof raw.audioScript === "string" ? String(raw.audioScript).trim() : void 0;
+        out.push({ ...v, audioScript: isListening ? audioScript || v.passage : void 0 });
+      }
+    }
+    return out;
+  };
+  let generatedList = [];
   let modelUsed = "open-content-verified";
   if (overrides.localCli) {
     const cli = await callLocalSubscriptionCliJson({
@@ -4420,78 +4497,138 @@ Return ONLY valid JSON with keys:
       userPrompt
     });
     if (cli.ok && cli.parsed) {
-      const v = validateGeneratedMcq(cli.parsed);
-      if (v) {
-        generated = v;
+      const v = extractValidatedItems(cli.parsed);
+      if (v.length > 0) {
+        generatedList = v;
         modelUsed = cli.modelId;
       }
     }
   }
-  if (!generated && overrides.byok) {
+  if (generatedList.length === 0 && overrides.byok) {
     const byokRes = await callByokLlmJson({
       byok: overrides.byok,
       systemPrompt: sysPrompt,
       userPrompt,
-      maxTokens: 1400,
+      maxTokens: count > 1 ? 2600 : 1400,
       temperature: 0.45
     });
     if (byokRes.ok && byokRes.parsed) {
-      const v = validateGeneratedMcq(byokRes.parsed);
-      if (v) {
-        generated = v;
+      const v = extractValidatedItems(byokRes.parsed);
+      if (v.length > 0) {
+        generatedList = v;
         modelUsed = byokRes.modelId;
       }
     }
   }
-  if (!generated) try {
-    const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 15e3);
-    const r = await fetch(`${OLLAMA_HOST2}/api/chat`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model,
-        stream: false,
-        think: model === "gpt-oss:20b" ? "low" : false,
-        options: { temperature: 0.5, num_predict: 1100 },
-        messages: [
-          { role: "system", content: sysPrompt },
-          { role: "user", content: userPrompt }
-        ]
-      }),
-      signal: ctrl.signal
-    });
-    clearTimeout(t);
-    if (!r.ok) throw new Error(`Ollama HTTP ${r.status}`);
-    const data = await r.json();
-    const raw = data.message?.content ?? "";
-    const start = raw.indexOf("{");
-    const end = raw.lastIndexOf("}");
-    if (start >= 0 && end > start) {
-      const validated = validateGeneratedMcq(JSON.parse(raw.slice(start, end + 1)));
-      if (validated) {
-        generated = validated;
-        modelUsed = model;
+  if (generatedList.length === 0) {
+    try {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 15e3);
+      const r = await fetch(`${OLLAMA_HOST2}/api/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model,
+          stream: false,
+          think: model === "gpt-oss:20b" ? "low" : false,
+          options: { temperature: 0.5, num_predict: count > 1 ? 2200 : 1100 },
+          messages: [
+            { role: "system", content: sysPrompt },
+            { role: "user", content: userPrompt }
+          ]
+        }),
+        signal: ctrl.signal
+      });
+      clearTimeout(t);
+      if (!r.ok) throw new Error(`Ollama HTTP ${r.status}`);
+      const data = await r.json();
+      const raw = data.message?.content ?? "";
+      const start = raw.indexOf("{");
+      const end = raw.lastIndexOf("}");
+      if (start >= 0 && end > start) {
+        const v = extractValidatedItems(JSON.parse(raw.slice(start, end + 1)));
+        if (v.length > 0) {
+          generatedList = v;
+          modelUsed = model;
+        }
       }
-    }
-    if (!generated) throw new Error("Invalid local generated MCQ");
-  } catch {
-    const cloud = await callCloudFreeLlmJson({
-      modelAlias: model,
-      systemPrompt: sysPrompt,
-      userPrompt,
-      maxTokens: 1400,
-      temperature: 0.45
-    });
-    if (cloud.ok && cloud.parsed) {
-      const validatedCloud = validateGeneratedMcq(cloud.parsed);
-      if (validatedCloud) {
-        generated = validatedCloud;
-        modelUsed = cloud.modelId;
+      if (generatedList.length === 0) throw new Error("Invalid local generated MCQ");
+    } catch {
+      const cloud = await callCloudFreeLlmJson({
+        modelAlias: model,
+        systemPrompt: sysPrompt,
+        userPrompt,
+        maxTokens: count > 1 ? 2600 : 1400,
+        temperature: 0.45
+      });
+      if (cloud.ok && cloud.parsed) {
+        const v = extractValidatedItems(cloud.parsed);
+        if (v.length > 0) {
+          generatedList = v;
+          modelUsed = cloud.modelId;
+        }
       }
     }
   }
-  const item = generated ?? seed.fallback;
+  if (generatedList.length === 0) {
+    if (isListening && SECTION_FALLBACK_ITEMS.listening.choices) {
+      generatedList = [
+        {
+          title: SECTION_FALLBACK_ITEMS.listening.title,
+          passage: SECTION_FALLBACK_ITEMS.listening.passage,
+          audioScript: SECTION_FALLBACK_ITEMS.listening.audioScript,
+          question: SECTION_FALLBACK_ITEMS.listening.question,
+          choices: SECTION_FALLBACK_ITEMS.listening.choices,
+          correctAnswer: SECTION_FALLBACK_ITEMS.listening.correctAnswer,
+          evidenceSpan: SECTION_FALLBACK_ITEMS.listening.evidenceSpan,
+          explanationKo: SECTION_FALLBACK_ITEMS.listening.explanationKo,
+          explanationEn: SECTION_FALLBACK_ITEMS.listening.explanationEn
+        }
+      ];
+    } else if (isQuant && SECTION_FALLBACK_ITEMS.quant.choices) {
+      generatedList = [
+        {
+          title: SECTION_FALLBACK_ITEMS.quant.title,
+          passage: SECTION_FALLBACK_ITEMS.quant.passage,
+          question: SECTION_FALLBACK_ITEMS.quant.question,
+          choices: SECTION_FALLBACK_ITEMS.quant.choices,
+          correctAnswer: SECTION_FALLBACK_ITEMS.quant.correctAnswer,
+          evidenceSpan: SECTION_FALLBACK_ITEMS.quant.evidenceSpan,
+          explanationKo: SECTION_FALLBACK_ITEMS.quant.explanationKo,
+          explanationEn: SECTION_FALLBACK_ITEMS.quant.explanationEn
+        }
+      ];
+    } else {
+      generatedList = pool.slice(0, count).map((s) => s.fallback);
+    }
+  }
+  const now = Date.now();
+  const questionItems = generatedList.slice(0, count).map((item, idx) => ({
+    id: `open_gen_${now}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+    exam,
+    section,
+    format: "mcq",
+    paceSec: 75,
+    patternTag: targetPattern ? `${exam}_mistake_variant` : `${exam}_open_generated`,
+    patternLabel: targetPattern ? { ko: `\uC624\uB2F5 \uC9D1\uC911 \uBCC0\uD615 \xB7 ${targetPattern}`, en: `Mistake Variant \xB7 ${targetPattern}` } : { ko: `AI \uB9DE\uCDA4 \uBB38\uD56D (${section.toUpperCase()})`, en: `AI Generated (${section.toUpperCase()})` },
+    subType: `BandOn AI \xB7 ${section.toUpperCase()} (${seed.license})`,
+    title: item.title,
+    passage: item.passage,
+    ...item.audioScript ? { audioScript: item.audioScript } : {},
+    question: item.question,
+    choices: item.choices,
+    correctAnswer: item.correctAnswer,
+    evidenceSpan: item.evidenceSpan,
+    ruleTitle: { ko: "\uC6D0\uBB38 \uADFC\uAC70 \uB300\uC870", en: "Evidence Verification" },
+    ruleSummary: {
+      ko: `\uC624\uD508 \uD559\uC220 \uC8FC\uC81C(${seed.sourceName}, ${seed.license}) \uAE30\uBC18 \uC624\uB9AC\uC9C0\uB110 \uBB38\uD56D\uC785\uB2C8\uB2E4. \uBCF8\uBB38 \uD575\uC2EC \uADFC\uAC70\uC640 \uC815\uD655\uD788 \uC77C\uCE58\uD558\uB294 \uC120\uC9C0\uB97C \uACE0\uB974\uC138\uC694.`,
+      en: `Original item inspired by verified open topic (${seed.sourceName}, ${seed.license}). Match the exact evidence span.`
+    },
+    explanation: {
+      ko: item.explanationKo || seed.fallback.explanationKo,
+      en: item.explanationEn || seed.fallback.explanationEn
+    }
+  }));
   res.json({
     ok: true,
     modelUsed,
@@ -4502,31 +4639,8 @@ Return ONLY valid JSON with keys:
       license: seed.license,
       verifiedByGateway: licenseVerdict.allowed
     },
-    questionItem: {
-      id: `open_gen_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      exam,
-      section,
-      format: "mcq",
-      paceSec: 75,
-      patternTag: targetPattern ? `${exam}_mistake_variant` : `${exam}_open_generated`,
-      patternLabel: targetPattern ? { ko: `\uC624\uB2F5 \uC9D1\uC911 \uBCC0\uD615 \xB7 ${targetPattern}`, en: `Mistake Variant \xB7 ${targetPattern}` } : { ko: `\uC624\uD508 \uCF58\uD150\uCE20 AI \uBCC0\uD615 (${seed.license})`, en: `Open-Content AI Item (${seed.license})` },
-      subType: `BandOn Original \xB7 ${seed.sourceName} Topic (${seed.license})`,
-      title: item.title,
-      passage: item.passage,
-      question: item.question,
-      choices: item.choices,
-      correctAnswer: item.correctAnswer,
-      evidenceSpan: item.evidenceSpan,
-      ruleTitle: { ko: "\uC624\uD508 \uB77C\uC774\uC120\uC2A4 \uC6D0\uBB38 \uADFC\uAC70 \uB300\uC870", en: "Open-Source Evidence Verification" },
-      ruleSummary: {
-        ko: `\uAC80\uC99D\uB41C \uC624\uD508 \uC8FC\uC81C(${seed.sourceName}, ${seed.license}) \uAE30\uBC18 \uC624\uB9AC\uC9C0\uB110 \uBB38\uD56D\uC785\uB2C8\uB2E4. \uBCF8\uBB38 \uD575\uC2EC \uADFC\uAC70 \uAD6C\uC808\uACFC \uC815\uD655\uD788 \uC77C\uCE58\uD558\uB294 \uC120\uD0DD\uC9C0\uB9CC \uACE0\uB974\uC138\uC694.`,
-        en: `Original item inspired by verified open topic (${seed.sourceName}, ${seed.license}). Match the exact evidence span in the passage.`
-      },
-      explanation: {
-        ko: item.explanationKo || seed.fallback.explanationKo,
-        en: item.explanationEn || seed.fallback.explanationEn
-      }
-    }
+    questionItem: questionItems[0],
+    questionItems
   });
 });
 app.post("/api/v1/open-content/generate-mock-set", async (req, res) => {
@@ -4542,101 +4656,263 @@ app.post("/api/v1/open-content/generate-mock-set", async (req, res) => {
     clientKey: req.ip || "local",
     route: "/api/v1/open-content/generate-mock-set",
     exam,
-    rawInput: `${exam} mock_set`
+    rawInput: `${exam} full_all_skills_mock_set`
   });
   if (!gw.ok) {
     res.status(gw.statusCode).json({ ok: false, error: gw.error });
     return;
   }
-  const section = exam === "gre" ? "verbal" : "reading";
-  const sysPrompt = `You create a fresh 3-question ${exam.toUpperCase()} exam-style original mini mock set (copyright-free academic passages; never copy ETS/Cambridge text).
+  const isGre = exam === "gre";
+  const sysPrompt = isGre ? `You create a fresh FULL ALL-SKILLS ${exam.toUpperCase()} exam-style original mini mock set covering Verbal, Quant, and AWA (copyright-free original content; never copy ETS text).
 Return ONLY valid JSON:
-{"setTitle":"concise English mock set title","items":[{"title":"...","passage":"95-130 words original academic paragraph","question":"...","choices":[{"key":"A","text":"..."},{"key":"B","text":"..."},{"key":"C","text":"..."},{"key":"D","text":"..."}],"correctAnswer":"A","evidenceSpan":"exact quote from passage","explanationKo":"1-2 sentence Korean explanation","explanationEn":"1-2 sentence English explanation"}]}
-Create exactly 3 distinct items covering: (1) Inference/Main Idea, (2) Contrast/TFNG or Exception, (3) Vocabulary-in-Context/Logic.`;
-  const userPrompt = `Generate 3 brand-new original ${exam.toUpperCase()} exam-style questions across distinct academic domains (environmental science, history/archaeology, cognitive science/economics).`;
-  let validItems = [];
-  let setTitle = `${exam.toUpperCase()} AI Original Mock Set`;
+{
+  "setTitle": "concise English mock set title",
+  "verbal": {"title":"...","passage":"90-120 word GRE academic passage or double-blank TC","question":"...","choices":[{"key":"A","text":"..."},{"key":"B","text":"..."},{"key":"C","text":"..."},{"key":"D","text":"..."}],"correctAnswer":"A","evidenceSpan":"...","explanationKo":"...","explanationEn":"..."},
+  "quant": {"title":"...","passage":"original GRE Quant problem or Quantitative Comparison","question":"...","choices":[{"key":"A","text":"..."},{"key":"B","text":"..."},{"key":"C","text":"..."},{"key":"D","text":"..."}],"correctAnswer":"B","evidenceSpan":"concise algebraic proof","explanationKo":"...","explanationEn":"..."},
+  "awa": {"title":"...","prompt":"60-90 word original GRE Issue essay prompt"}
+}` : `You create a fresh FULL ALL-SKILLS ${exam.toUpperCase()} exam-style original mini mock set covering ALL 4 sections: Reading (RC), Listening (LC with spoken audioScript), Writing (WR), and Speaking (SP) (copyright-free original content; never copy ETS/Cambridge text).
+Return ONLY valid JSON:
+{
+  "setTitle": "concise English mock set title",
+  "reading": {"title":"...","passage":"95-125 word academic paragraph","question":"...","choices":[{"key":"A","text":"..."},{"key":"B","text":"..."},{"key":"C","text":"..."},{"key":"D","text":"..."}],"correctAnswer":"A","evidenceSpan":"exact quote from passage","explanationKo":"...","explanationEn":"..."},
+  "listening": {"title":"...","audioScript":"75-110 word natural spoken campus dialogue or academic mini-lecture","passage":"Listen to the recording and answer the question.","question":"...","choices":[{"key":"A","text":"..."},{"key":"B","text":"..."},{"key":"C","text":"..."},{"key":"D","text":"..."}],"correctAnswer":"B","evidenceSpan":"exact quote from audioScript","explanationKo":"...","explanationEn":"..."},
+  "writing": {"title":"...","prompt":"60-90 word realistic ${exam.toUpperCase()} Academic Discussion or Task 2 writing prompt"},
+  "speaking": {"title":"...","audioScript":"30-55 word natural examiner speaking interview question","prompt":"brief instruction for the test taker"}
+}`;
+  const userPrompt = isGre ? "Generate a complete fresh GRE mini mock covering Verbal (VR), Quantitative (QR), and Analytical Writing (AWA) across distinct academic topics." : `Generate a complete fresh ${exam.toUpperCase()} 4-skill mini mock covering Reading (RC), Listening (LC with spoken script), Writing (WR prompt), and Speaking (SP interview prompt) across distinct academic and campus topics.`;
+  let rawParsed = null;
   let modelUsed = "open-mock-verified";
-  const tryExtractSet = (parsed, usedModel) => {
-    if (!parsed || typeof parsed !== "object") return;
-    const obj = parsed;
-    if (Array.isArray(obj.items)) {
-      const checked = obj.items.map((it) => validateGeneratedMcq(it)).filter((v) => v !== null);
-      if (checked.length >= 2) {
-        validItems = checked.slice(0, 3);
-        if (obj.setTitle) setTitle = String(obj.setTitle).trim();
-        modelUsed = usedModel;
-      }
-    }
-  };
   if (overrides.localCli) {
     const cli = await callLocalSubscriptionCliJson({
       provider: overrides.localCli,
       systemPrompt: sysPrompt,
       userPrompt
     });
-    if (cli.ok && cli.parsed) tryExtractSet(cli.parsed, cli.modelId);
+    if (cli.ok && cli.parsed && typeof cli.parsed === "object") {
+      rawParsed = cli.parsed;
+      modelUsed = cli.modelId;
+    }
   }
-  if (validItems.length === 0 && overrides.byok) {
+  if (!rawParsed && overrides.byok) {
     const byokRes = await callByokLlmJson({
       byok: overrides.byok,
       systemPrompt: sysPrompt,
       userPrompt,
-      maxTokens: 2400,
+      maxTokens: 2800,
       temperature: 0.5
     });
-    if (byokRes.ok && byokRes.parsed) tryExtractSet(byokRes.parsed, byokRes.modelId);
+    if (byokRes.ok && byokRes.parsed && typeof byokRes.parsed === "object") {
+      rawParsed = byokRes.parsed;
+      modelUsed = byokRes.modelId;
+    }
   }
-  if (validItems.length === 0) {
+  if (!rawParsed) {
     const cloud = await callCloudFreeLlmJson({
       modelAlias: model,
       systemPrompt: sysPrompt,
       userPrompt,
-      maxTokens: 2400,
+      maxTokens: 2800,
       temperature: 0.5
     });
-    if (cloud.ok && cloud.parsed) tryExtractSet(cloud.parsed, cloud.modelId);
+    if (cloud.ok && cloud.parsed && typeof cloud.parsed === "object") {
+      rawParsed = cloud.parsed;
+      modelUsed = cloud.modelId;
+    }
   }
   const seedPool = OPEN_CONTENT_SEEDS[exam] ?? OPEN_CONTENT_SEEDS.toefl2026;
-  if (validItems.length === 0) {
-    validItems = seedPool.map((s) => s.fallback);
-  }
+  const setTitle = typeof rawParsed?.setTitle === "string" && rawParsed.setTitle.trim().length > 3 ? rawParsed.setTitle.trim() : isGre ? "GRE All-Skills AI Mock (VR \xB7 QR \xB7 AWA)" : `${exam.toUpperCase()} All-Skills AI Mock (RC \xB7 LC \xB7 WR \xB7 SP)`;
   const setId = `ai_mock_${Date.now()}`;
-  const questions = validItems.map((it, i) => ({
-    id: `${setId}_q${i + 1}`,
-    taskId: setId,
-    exam,
-    section,
-    format: "mcq",
-    paceSec: 75,
-    patternTag: `${exam}_ai_mock_q${i + 1}`,
-    patternLabel: {
-      ko: `AI \uAE30\uCD9C\uD615 \uBAA8\uC758 Q${i + 1}`,
-      en: `AI Exam-Style Mock Q${i + 1}`
-    },
-    subType: `AI Mock (${modelUsed})`,
-    title: it.title,
-    passage: it.passage,
-    question: it.question,
-    choices: it.choices,
-    correctAnswer: it.correctAnswer,
-    evidenceSpan: it.evidenceSpan,
-    ruleTitle: { ko: "\uC2E4\uC804 \uADFC\uAC70 \uAD6C\uC808 \uB300\uC870", en: "Exam Evidence Verification" },
-    ruleSummary: {
-      ko: "AI\uAC00 \uCD5C\uC2E0 \uAE30\uCD9C \uCD9C\uC81C \uD328\uD134\uC5D0 \uB9DE\uCDB0 \uC0DD\uC131\uD558\uACE0 \uAC80\uC99D\uD55C \uC624\uB9AC\uC9C0\uB110 \uBAA8\uC758 \uBB38\uD56D\uC785\uB2C8\uB2E4.",
-      en: "Original exam-style item generated and key-validated for timed mock practice."
-    },
-    explanation: {
-      ko: it.explanationKo || "\uBCF8\uBB38 \uADFC\uAC70 \uAD6C\uC808\uACFC \uC815\uD655\uD788 \uC77C\uCE58\uD558\uB294 \uC120\uC9C0\uAC00 \uC815\uB2F5\uC785\uB2C8\uB2E4.",
-      en: it.explanationEn || "Match the exact evidence span in the passage."
-    }
-  }));
+  const questions = [];
+  if (isGre) {
+    const vrValid = validateGeneratedMcq(rawParsed?.verbal) ?? seedPool[0].fallback;
+    questions.push({
+      id: `${setId}_vr`,
+      taskId: setId,
+      exam,
+      section: "verbal",
+      format: "mcq",
+      paceSec: 90,
+      patternTag: "gre_ai_mock_verbal",
+      patternLabel: { ko: "AI \uC804 \uC601\uC5ED \uBAA8\uC758 \xB7 Verbal (VR)", en: "AI All-Skills Mock \xB7 Verbal (VR)" },
+      subType: `AI Mock VR (${modelUsed})`,
+      title: vrValid.title,
+      passage: vrValid.passage,
+      question: vrValid.question,
+      choices: vrValid.choices,
+      correctAnswer: vrValid.correctAnswer,
+      evidenceSpan: vrValid.evidenceSpan,
+      ruleTitle: { ko: "\uC2E4\uC804 \uADFC\uAC70 \uB300\uC870", en: "Exam Evidence Check" },
+      ruleSummary: { ko: "\uB17C\uB9AC\uC801 \uB300\uC870\xB7\uC778\uACFC \uB2E8\uC11C\uB97C \uAE30\uC900\uC73C\uB85C \uC815\uB2F5\uC744 \uD655\uC815\uD558\uC138\uC694.", en: "Verify logical contrast/cause cues." },
+      explanation: { ko: vrValid.explanationKo, en: vrValid.explanationEn }
+    });
+    const qrRaw = validateGeneratedMcq(rawParsed?.quant);
+    const qrFallback = SECTION_FALLBACK_ITEMS.quant;
+    const qrValid = qrRaw ?? {
+      title: qrFallback.title,
+      passage: qrFallback.passage,
+      question: qrFallback.question,
+      choices: qrFallback.choices,
+      correctAnswer: qrFallback.correctAnswer,
+      evidenceSpan: qrFallback.evidenceSpan,
+      explanationKo: qrFallback.explanationKo,
+      explanationEn: qrFallback.explanationEn
+    };
+    questions.push({
+      id: `${setId}_qr`,
+      taskId: setId,
+      exam,
+      section: "quant",
+      format: "mcq",
+      paceSec: 105,
+      patternTag: "gre_ai_mock_quant",
+      patternLabel: { ko: "AI \uC804 \uC601\uC5ED \uBAA8\uC758 \xB7 Quant (QR)", en: "AI All-Skills Mock \xB7 Quant (QR)" },
+      subType: `AI Mock QR (${modelUsed})`,
+      title: qrValid.title,
+      passage: qrValid.passage,
+      question: qrValid.question,
+      choices: qrValid.choices,
+      correctAnswer: qrValid.correctAnswer,
+      evidenceSpan: qrValid.evidenceSpan,
+      ruleTitle: { ko: "\uC218\uB9AC \uACBD\uACC4\uAC12 \uAC80\uC99D", en: "Quant Boundary Check" },
+      ruleSummary: { ko: "\uBD80\uB4F1\uD638\xB7\uBE44\uC728 \uBCC0\uD654\uC758 \uB300\uC218\uC801 \uC99D\uBA85\uC744 \uD655\uC778\uD558\uC138\uC694.", en: "Verify algebraic inequality." },
+      explanation: { ko: qrValid.explanationKo, en: qrValid.explanationEn }
+    });
+    const awaObj = rawParsed?.awa && typeof rawParsed.awa === "object" ? rawParsed.awa : {};
+    const awaFallback = SECTION_FALLBACK_ITEMS.awa;
+    const awaPrompt = typeof awaObj.prompt === "string" && awaObj.prompt.trim().length >= 30 ? awaObj.prompt.trim() : awaFallback.passage;
+    questions.push({
+      id: `${setId}_awa`,
+      taskId: setId,
+      exam,
+      section: "awa",
+      format: "short_answer",
+      paceSec: 360,
+      patternTag: "gre_ai_mock_awa",
+      patternLabel: { ko: "AI \uC804 \uC601\uC5ED \uBAA8\uC758 \xB7 Analytical Writing (AWA)", en: "AI All-Skills Mock \xB7 AWA Issue" },
+      subType: `AI Mock AWA (${modelUsed})`,
+      title: typeof awaObj.title === "string" && awaObj.title.trim() ? awaObj.title.trim() : awaFallback.title,
+      passage: awaPrompt,
+      question: awaFallback.question,
+      correctAnswer: "WRITING_COMPLETED",
+      evidenceSpan: awaFallback.evidenceSpan,
+      ruleTitle: { ko: "GRE AWA \uB17C\uC99D \uAD6C\uC870", en: "GRE AWA Argument Structure" },
+      ruleSummary: { ko: "\uBA85\uD655\uD55C \uC785\uC7A5\xB7\uAD6C\uCCB4\uC801 \uADFC\uAC70\xB7\uBC18\uB860 \uAC80\uD1A0\uB97C \uD3EC\uD568\uD574 \uC791\uC131\uD558\uC138\uC694.", en: "Include clear thesis, reasons, and counterargument." },
+      explanation: { ko: awaFallback.explanationKo, en: awaFallback.explanationEn }
+    });
+  } else {
+    const rcValid = validateGeneratedMcq(rawParsed?.reading) ?? seedPool[0].fallback;
+    questions.push({
+      id: `${setId}_rc`,
+      taskId: setId,
+      exam,
+      section: "reading",
+      format: "mcq",
+      paceSec: 90,
+      patternTag: `${exam}_ai_mock_rc`,
+      patternLabel: { ko: "AI \uC804 \uC601\uC5ED \uBAA8\uC758 \xB7 Reading (RC)", en: "AI All-Skills Mock \xB7 Reading (RC)" },
+      subType: `AI Mock RC (${modelUsed})`,
+      title: rcValid.title,
+      passage: rcValid.passage,
+      question: rcValid.question,
+      choices: rcValid.choices,
+      correctAnswer: rcValid.correctAnswer,
+      evidenceSpan: rcValid.evidenceSpan,
+      ruleTitle: { ko: "\uC2E4\uC804 \uB3C5\uD574 \uADFC\uAC70 \uB300\uC870", en: "Reading Evidence Check" },
+      ruleSummary: { ko: "\uBCF8\uBB38 \uD575\uC2EC \uADFC\uAC70 \uAD6C\uC808\uACFC \uC815\uD655\uD788 \uC77C\uCE58\uD558\uB294 \uC120\uC9C0\uB97C \uACE0\uB974\uC138\uC694.", en: "Match the exact evidence span." },
+      explanation: { ko: rcValid.explanationKo, en: rcValid.explanationEn }
+    });
+    const lcRawObj = rawParsed?.listening && typeof rawParsed.listening === "object" ? rawParsed.listening : null;
+    const lcValid = validateGeneratedMcq(lcRawObj);
+    const lcFallback = SECTION_FALLBACK_ITEMS.listening;
+    const lcAudioScript = lcRawObj && typeof lcRawObj.audioScript === "string" && lcRawObj.audioScript.trim().length >= 40 ? lcRawObj.audioScript.trim() : lcFallback.audioScript;
+    const lcFinal = lcValid ?? {
+      title: lcFallback.title,
+      passage: lcFallback.passage,
+      question: lcFallback.question,
+      choices: lcFallback.choices,
+      correctAnswer: lcFallback.correctAnswer,
+      evidenceSpan: lcFallback.evidenceSpan,
+      explanationKo: lcFallback.explanationKo,
+      explanationEn: lcFallback.explanationEn
+    };
+    questions.push({
+      id: `${setId}_lc`,
+      taskId: setId,
+      exam,
+      section: "listening",
+      format: "mcq",
+      paceSec: 90,
+      patternTag: `${exam}_ai_mock_lc`,
+      patternLabel: { ko: "AI \uC804 \uC601\uC5ED \uBAA8\uC758 \xB7 Listening (LC)", en: "AI All-Skills Mock \xB7 Listening (LC)" },
+      subType: `AI Mock LC (${modelUsed})`,
+      title: lcFinal.title,
+      audioScript: lcAudioScript,
+      passage: lang === "ko" ? "[LC \uC74C\uC6D0 \uC790\uB3D9 \uC7AC\uC0DD] \uC704 \uC74C\uC6D0\uC744 \uB4E3\uACE0 \uD575\uC2EC \uB0B4\uC6A9\xB7\uC608\uC678 \uC870\uAC74\uC744 \uD30C\uC545\uD55C \uB4A4 \uB2F5\uC548\uC744 \uC120\uD0DD\uD558\uC138\uC694." : "[LC Audio Playing] Listen to the recording above and choose the best answer.",
+      question: lcFinal.question,
+      choices: lcFinal.choices,
+      correctAnswer: lcFinal.correctAnswer,
+      evidenceSpan: lcFinal.evidenceSpan,
+      ruleTitle: { ko: "\uCCAD\uD574 \uC804\uD658\uC5B4\xB7\uC608\uC678 \uD3EC\uCC29", en: "Listening Signpost & Exception" },
+      ruleSummary: { ko: "\uD654\uC790\uC758 \uC804\uD658 \uD45C\uD604(however, only) \uB4A4 \uD575\uC2EC \uC870\uAC74\uC744 \uC7A1\uC73C\uC138\uC694.", en: "Focus on contrast signposts." },
+      explanation: { ko: lcFinal.explanationKo, en: lcFinal.explanationEn }
+    });
+    const wrObj = rawParsed?.writing && typeof rawParsed.writing === "object" ? rawParsed.writing : {};
+    const wrFallback = SECTION_FALLBACK_ITEMS.writing;
+    const wrPrompt = typeof wrObj.prompt === "string" && wrObj.prompt.trim().length >= 30 ? wrObj.prompt.trim() : wrFallback.passage;
+    questions.push({
+      id: `${setId}_wr`,
+      taskId: setId,
+      exam,
+      section: "writing",
+      format: "short_answer",
+      paceSec: 300,
+      patternTag: `${exam}_ai_mock_wr`,
+      patternLabel: { ko: "AI \uC804 \uC601\uC5ED \uBAA8\uC758 \xB7 Writing (WR)", en: "AI All-Skills Mock \xB7 Writing (WR)" },
+      subType: `AI Mock WR (${modelUsed})`,
+      title: typeof wrObj.title === "string" && wrObj.title.trim() ? wrObj.title.trim() : wrFallback.title,
+      passage: wrPrompt,
+      question: wrFallback.question,
+      correctAnswer: "WRITING_COMPLETED",
+      evidenceSpan: wrFallback.evidenceSpan,
+      ruleTitle: { ko: "\uC2E4\uC804 Writing \uAD6C\uC131", en: "Timed Writing Structure" },
+      ruleSummary: { ko: "\uC785\uC7A5 \uC120\uC5B8 \u2192 \uAD6C\uCCB4\uC801 \uADFC\uAC70 \u2192 \uBC18\uB860 \uC218\uC6A9 \uC21C\uC73C\uB85C \uC791\uC131\uD558\uC138\uC694.", en: "State position, evidence, and concession." },
+      explanation: { ko: wrFallback.explanationKo, en: wrFallback.explanationEn }
+    });
+    const spObj = rawParsed?.speaking && typeof rawParsed.speaking === "object" ? rawParsed.speaking : {};
+    const spFallback = SECTION_FALLBACK_ITEMS.speaking;
+    const spAudio = typeof spObj.audioScript === "string" && spObj.audioScript.trim().length >= 25 ? spObj.audioScript.trim() : spFallback.audioScript;
+    questions.push({
+      id: `${setId}_sp`,
+      taskId: setId,
+      exam,
+      section: "speaking",
+      format: "short_answer",
+      paceSec: 120,
+      patternTag: `${exam}_ai_mock_sp`,
+      patternLabel: { ko: "AI \uC804 \uC601\uC5ED \uBAA8\uC758 \xB7 Speaking (SP)", en: "AI All-Skills Mock \xB7 Speaking (SP)" },
+      subType: `AI Mock SP (${modelUsed})`,
+      title: typeof spObj.title === "string" && spObj.title.trim() ? spObj.title.trim() : spFallback.title,
+      audioScript: spAudio,
+      passage: typeof spObj.prompt === "string" && spObj.prompt.trim().length >= 20 ? `${spAudio}
+
+${spObj.prompt.trim()}` : `${spAudio}
+
+${spFallback.passage}`,
+      question: spFallback.question,
+      correctAnswer: "SPEAKING_COMPLETED",
+      evidenceSpan: spFallback.evidenceSpan,
+      ruleTitle: { ko: "\uC2E4\uC804 Speaking \uC751\uB2F5 \uAD6C\uC870", en: "Timed Speaking Structure" },
+      ruleSummary: { ko: "\uACB0\uB860 1\uBB38\uC7A5 \u2192 \uC774\uC720 1\uAC1C \u2192 \uC9E7\uC740 \uC608\uC2DC \uC21C\uC73C\uB85C \uB2F5\uBCC0\uD558\uC138\uC694.", en: "Lead with stance, 1 reason, and 1 brief example." },
+      explanation: { ko: spFallback.explanationKo, en: spFallback.explanationEn }
+    });
+  }
   res.json({
     ok: true,
     lang,
     modelUsed,
     setId,
     setTitle,
+    sectionsCovered: questions.map((q) => q.section),
     questions
   });
 });

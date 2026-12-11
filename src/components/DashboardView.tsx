@@ -407,9 +407,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     );
   };
 
+  const aiFriendlyName =
+    selectedModel === 'gpt-oss:20b'
+      ? lang === 'ko'
+        ? '심층 AI'
+        : 'Deep AI'
+      : lang === 'ko'
+        ? '빠른 AI'
+        : 'Fast AI';
+
   return (
-    <div className="space-y-5">
-      {/* 0. "One Next Step" AI Action Card (2025-2026 EdTech Calm UX + TOEFL 2026 Dual-Scale Preview) */}
+    <div className="space-y-6">
+      {/* 1. Unified Executive Hero Card (One Next Step + Live IRT Estimate + KPI Strip + Focus Lock) */}
       {(() => {
         const weakest = [...domainMatrix].sort(
           (a, b) => b.misses * 3 + b.slow - (a.misses * 3 + a.slow)
@@ -420,76 +429,93 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         const irtEst = estimateIrtAbility(attempts, exam);
         const trajectory = buildScoreTrajectory(attempts, exam);
         const irtDisplay = irtEst.secondaryScoreLabel
-          ? `${irtEst.primaryScoreLabel} (${irtEst.secondaryScoreLabel})`
+          ? `${irtEst.primaryScoreLabel} · ${irtEst.secondaryScoreLabel}`
           : irtEst.primaryScoreLabel;
 
         return (
-          <section className="space-y-3">
-            {/* Primary Single-Focus Action Card + Live 2PL-IRT Estimate & Sparkline */}
-            <div className="flex flex-wrap items-center justify-between gap-4 rounded-md border border-[#1B365D]/30 bg-white px-5 py-4 shadow-sm">
-              <div className="space-y-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="rounded bg-[#1B365D] px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-white">
-                    {lang === 'ko' ? '오늘의 1순위 추천' : 'ONE NEXT STEP'}
-                  </span>
-                  <span className="rounded border border-emerald-300 bg-emerald-50 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-900">
-                    IRT {irtDisplay} · {lang === 'ko' ? `신뢰도 ${irtEst.confidencePct}%` : `Conf ${irtEst.confidencePct}%`}
-                  </span>
-                  <span className="font-mono text-[11px] font-semibold text-stone-500">
+          <section className="rounded-xl border border-stone-200 bg-white p-6 shadow-sm">
+            {/* Top Executive Row */}
+            <div className="flex flex-wrap items-start justify-between gap-5">
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                  <span className="font-semibold uppercase tracking-widest text-stone-500">
                     {EXAM_META[exam].name}
                   </span>
+                  <span className="text-stone-300">·</span>
+                  <span className="rounded-full bg-[#EFF4FA] px-2.5 py-0.5 font-mono font-semibold text-[#1B365D]">
+                    IRT {irtDisplay}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onChangeExamScreen}
+                    className="text-stone-500 underline-offset-2 hover:text-[#1B365D] hover:underline"
+                  >
+                    {lang === 'ko' ? '시험 변경' : 'Switch Exam'}
+                  </button>
                 </div>
-                <h2 className="font-serif text-base font-bold text-stone-900">
+
+                <h1 className="font-serif text-2xl font-bold tracking-tight text-stone-900">
                   {totalCount === 0
                     ? lang === 'ko'
-                      ? '15분 2단계 실력 진단 또는 3분 IRT 스프린트로 취약 영역을 바로 찾아보세요.'
-                      : 'Start the 15-min diagnostic or 3-min IRT sprint to map your weakest criteria.'
+                      ? '오늘의 첫 진단으로 나만의 취약 영역을 찾아보세요.'
+                      : 'Map your weakest criteria with a quick diagnostic.'
                     : lang === 'ko'
-                      ? `${weakestName} 집중 교정 — 최근 오답 ${weakest.misses}회 · 시간초과 ${weakest.slow}회 감지`
-                      : `Focus on ${weakestName} — ${weakest.misses} misses & ${weakest.slow} overtime logged`}
-                </h2>
+                      ? `오늘의 1순위: ${weakestName} 집중 보완`
+                      : `Today’s Priority: Focus on ${weakestName}`}
+                </h1>
+
+                <p className="text-xs text-stone-600">
+                  {totalCount === 0
+                    ? pick(lang, EXAM_META[exam].formatSummary)
+                    : lang === 'ko'
+                      ? `최근 오답 ${weakest.misses}회 · 시간초과 ${weakest.slow}회가 감지되었습니다. ${weakest.shortCode} 영역부터 교정하면 가장 빠르게 점수가 오릅니다.`
+                      : `${weakest.misses} misses and ${weakest.slow} overtime logged in ${weakestName}. Fixing ${weakest.shortCode} gives the fastest score lift.`}
+                </p>
+
                 {trajectory.length >= 2 && (
-                  <div className="flex items-center gap-2 pt-0.5 text-[11px] text-stone-600">
-                    <TrendingUp className="h-3.5 w-3.5 text-emerald-700" />
-                    <span>{lang === 'ko' ? '최근 정확도 추이:' : 'Accuracy trend:'}</span>
-                    <svg width="92" height="22" viewBox="0 0 92 22" className="overflow-visible">
+                  <div className="flex items-center gap-2 pt-1 text-[11px] text-stone-500">
+                    <TrendingUp className="h-3.5 w-3.5 text-emerald-600" />
+                    <span>{lang === 'ko' ? '최근 정확도 추이' : 'Accuracy trend'}</span>
+                    <svg width="88" height="20" viewBox="0 0 88 20" className="overflow-visible">
                       <polyline
                         fill="none"
                         stroke="#1B365D"
-                        strokeWidth="2"
+                        strokeWidth="1.75"
                         strokeLinecap="round"
                         strokeLinejoin="round"
                         points={trajectory
                           .map((pt, i) => {
-                            const x = Math.round((i / Math.max(1, trajectory.length - 1)) * 86) + 3;
-                            const y = Math.round(19 - (pt.accuracyPct / 100) * 16);
+                            const x = Math.round((i / Math.max(1, trajectory.length - 1)) * 82) + 3;
+                            const y = Math.round(17 - (pt.accuracyPct / 100) * 14);
                             return `${x},${y}`;
                           })
                           .join(' ')}
                       />
                     </svg>
-                    <span className="font-mono font-bold text-[#1B365D]">
+                    <span className="font-mono font-semibold text-[#1B365D]">
                       {trajectory[0].accuracyPct}% → {trajectory[trajectory.length - 1].accuracyPct}%
                     </span>
                   </div>
                 )}
               </div>
-              <div className="flex flex-wrap items-center gap-2">
+
+              {/* Clean 2-Button Action Pair */}
+              <div className="flex flex-wrap items-center gap-2.5">
                 {onStartMicroSprint && (
                   <button
                     type="button"
                     onClick={onStartMicroSprint}
-                    className="inline-flex items-center gap-1.5 rounded bg-[#6D28D9] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#5B21B6]"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-stone-200 bg-stone-50 px-4 py-2.5 text-xs font-semibold text-stone-800 transition hover:border-[#1B365D] hover:bg-white hover:text-[#1B365D]"
                   >
-                    <Zap className="h-3.5 w-3.5 text-amber-300" />
-                    {lang === 'ko' ? '3분 IRT 집중 스프린트' : '3-Min IRT Sprint'}
+                    <Zap className="h-3.5 w-3.5 text-[#1B365D]" />
+                    {lang === 'ko' ? '3분 IRT 스프린트' : '3-Min IRT Sprint'}
                   </button>
                 )}
                 {totalCount === 0 ? (
                   <button
                     type="button"
                     onClick={onStartDiagnostic}
-                    className="inline-flex items-center gap-1.5 rounded bg-[#1B365D] px-4 py-2 text-xs font-bold text-white hover:bg-[#142947]"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#1B365D] px-5 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-[#142947]"
                   >
                     <Play className="h-3.5 w-3.5" />
                     {lang === 'ko' ? '15분 실력 진단 시작' : 'Start 15-Min Diagnostic'}
@@ -498,103 +524,44 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onJumpPractice(weakest.id)}
-                    className="inline-flex items-center gap-1.5 rounded bg-[#1B365D] px-4 py-2 text-xs font-bold text-white hover:bg-[#142947]"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#1B365D] px-5 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-[#142947]"
                   >
+                    {lang === 'ko' ? `${weakest.shortCode} 집중 학습 시작` : `Practice ${weakest.shortCode}`}
                     <ArrowRight className="h-3.5 w-3.5" />
-                    {lang === 'ko' ? `지금 ${weakest.shortCode} 집중 시작` : `Start ${weakest.shortCode} Practice`}
                   </button>
                 )}
               </div>
             </div>
 
-            {!bannerDismissed && (
-              <div
-                className={`flex flex-wrap items-center justify-between gap-3 rounded-md border px-5 py-3.5 text-xs shadow-sm ${
-                  mode === 'manual'
-                    ? 'border-[#1B365D]/35 bg-[#EFF4FA]'
-                    : 'border-purple-300 bg-purple-50/70'
-                }`}
-              >
-                <div className="space-y-0.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span
-                      className={`rounded px-2 py-0.5 font-mono text-[10px] font-bold text-white ${
-                        mode === 'manual' ? 'bg-[#1B365D]' : 'bg-[#6D28D9]'
-                      }`}
-                    >
-                      {mode === 'manual' ? '🔵 USER LOCKED' : '🟣 From BandOn'}
-                    </span>
-                    <strong className="text-stone-900">
-                      {mode === 'autopilot'
-                        ? lang === 'ko'
-                          ? `From BandOn: 최근 결과를 기반으로 오늘은 ${weakestName} 비중을 10% 늘렸어요 (현재 취약 비중 ${policy.weaknessRatio}%).`
-                          : `From BandOn: Based on recent results, today's ${weakestName} weight was increased by 10% (${policy.weaknessRatio}%).`
-                        : mode === 'copilot'
-                          ? copilotAccepted
-                            ? lang === 'ko'
-                              ? `From BandOn: 수락 완료! 오늘 ${weakestName} 비중을 ${policy.weaknessRatio}%로 적용했습니다.`
-                              : `From BandOn: Applied ${policy.weaknessRatio}% focus to ${weakestName}.`
-                            : lang === 'ko'
-                              ? `From BandOn 제안 (변경 예정: 취약 비중 ${policy.weaknessRatio}% → ${nextRatio}%): 내일은 ${weakestName} 집중 비중을 늘릴까요?`
-                              : `From BandOn Proposal (Diff: Weakness ${policy.weaknessRatio}% → ${nextRatio}%): Increase ${weakestName} weight?`
-                          : lang === 'ko'
-                            ? `직접 설정 모드: AI는 피드백만 제공하고, 취약 비중(${policy.weaknessRatio}%)과 학습 일정은 내가 직접 고정합니다.`
-                            : `Manual Mode: AI provides feedback only; your ratio (${policy.weaknessRatio}%) stays locked by you.`}
-                    </strong>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  {mode === 'copilot' && !copilotAccepted && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setUndoSnapshot({
-                          label:
-                            lang === 'ko'
-                              ? `취약 비중 ${policy.weaknessRatio}% → ${nextRatio}%`
-                              : `Weakness ratio ${policy.weaknessRatio}% → ${nextRatio}%`,
-                          prevRatio: policy.weaknessRatio,
-                          prevFocus: [...focusSections],
-                        });
-                        onUpdatePolicy({
-                          weaknessRatio: nextRatio,
-                        });
-                        setCopilotAccepted(true);
-                      }}
-                      className="rounded bg-[#6D28D9] px-3 py-1.5 font-semibold text-white hover:bg-[#5B21B6]"
-                    >
-                      {lang === 'ko'
-                        ? `수락 (${policy.weaknessRatio}% → ${nextRatio}%)`
-                        : `Accept (${policy.weaknessRatio}% → ${nextRatio}%)`}
-                    </button>
-                  )}
-                  {undoSnapshot && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onUpdatePolicy({ weaknessRatio: undoSnapshot.prevRatio });
-                        onUpdateFocusSections(undoSnapshot.prevFocus);
-                        setCopilotAccepted(false);
-                        setUndoSnapshot(null);
-                      }}
-                      className="inline-flex items-center gap-1 rounded border border-amber-400 bg-amber-50 px-2.5 py-1.5 font-semibold text-amber-900 hover:bg-amber-100"
-                    >
-                      <RotateCcw className="h-3 w-3" />
-                      {lang === 'ko' ? '방금 변경 되돌리기' : 'Undo Last Change'}
-                    </button>
-                  )}
+            {/* Subtle Co-Pilot Pending Proposal (only shown when actionable & not dismissed) */}
+            {!bannerDismissed && mode === 'copilot' && !copilotAccepted && totalCount > 0 && (
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#1B365D]/15 bg-[#EFF4FA]/70 px-4 py-2.5 text-xs">
+                <span className="text-stone-800">
+                  <strong className="text-[#1B365D]">BandOn</strong>{' '}
+                  {lang === 'ko'
+                    ? `제안: ${weakestName} 취약 비중을 ${policy.weaknessRatio}% → ${nextRatio}%로 높일까요?`
+                    : `Proposal: Raise ${weakestName} focus weight from ${policy.weaknessRatio}% to ${nextRatio}%?`}
+                </span>
+                <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setShowSettings(true)}
-                    className="rounded border border-stone-300 bg-white px-3 py-1.5 font-semibold text-stone-800 hover:bg-stone-50"
+                    onClick={() => {
+                      setUndoSnapshot({
+                        label: `${policy.weaknessRatio}% → ${nextRatio}%`,
+                        prevRatio: policy.weaknessRatio,
+                        prevFocus: [...focusSections],
+                      });
+                      onUpdatePolicy({ weaknessRatio: nextRatio });
+                      setCopilotAccepted(true);
+                    }}
+                    className="rounded-md bg-[#1B365D] px-3 py-1 font-semibold text-white hover:bg-[#142947]"
                   >
-                    {lang === 'ko' ? '직접 비중 조정' : 'Adjust Manually'}
+                    {lang === 'ko' ? '적용' : 'Apply'}
                   </button>
                   <button
                     type="button"
                     onClick={() => setBannerDismissed(true)}
-                    className="text-stone-500 hover:text-stone-800"
+                    className="text-stone-400 hover:text-stone-700"
                   >
                     ✕
                   </button>
@@ -602,168 +569,118 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
             )}
 
-            {/* 3-Mode Selector Strip: Auto / Co-Pilot / Manual */}
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-stone-300 bg-white px-4 py-2.5 text-xs">
-              <div className="flex items-center gap-2">
-                <span className="font-bold text-stone-700">
-                  {lang === 'ko' ? '🔵 내 설정 vs 🟣 AI 제어 방식:' : 'Control Mode:'}
+            {undoSnapshot && (
+              <div className="mt-3 flex items-center justify-between rounded-lg border border-stone-200 bg-stone-50 px-3.5 py-2 text-xs text-stone-700">
+                <span>
+                  {lang === 'ko'
+                    ? `방금 변경됨: ${undoSnapshot.label}`
+                    : `Updated: ${undoSnapshot.label}`}
                 </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onUpdatePolicy({ weaknessRatio: undoSnapshot.prevRatio });
+                    onUpdateFocusSections(undoSnapshot.prevFocus);
+                    setCopilotAccepted(false);
+                    setUndoSnapshot(null);
+                  }}
+                  className="inline-flex items-center gap-1 font-semibold text-[#1B365D] hover:underline"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  {lang === 'ko' ? '되돌리기' : 'Undo'}
+                </button>
               </div>
-              <div className="flex flex-wrap gap-1.5">
-                {(
-                  [
-                    ['autopilot', '🟣 자동 맞춤 모드', 'Auto-Adapt'],
-                    ['copilot', '🟣 제안 후 승인 모드', 'Co-Pilot'],
-                    ['manual', '🔵 직접 설정 모드', 'Manual Lock'],
-                  ] as const
-                ).map(([id, koLabel, enLabel]) => {
-                  const active = policy.autonomyMode === id;
-                  const activeClass =
-                    id === 'manual'
-                      ? 'border-[#1B365D] bg-[#1B365D] text-white'
-                      : 'border-[#6D28D9] bg-[#6D28D9] text-white';
+            )}
+
+            {/* Hairline 4-KPI Architectural Strip */}
+            <div className="mt-6 grid grid-cols-2 divide-stone-200 border-y border-stone-200/80 py-3.5 sm:grid-cols-4 sm:divide-x text-xs">
+              <div className="px-3 first:pl-0">
+                <div className="text-[11px] text-stone-500">{lang === 'ko' ? '누적 풀이' : 'Attempts'}</div>
+                <div className="mt-0.5 font-mono text-xl font-semibold text-stone-900">{totalCount}</div>
+              </div>
+              <div className="px-3">
+                <div className="text-[11px] text-stone-500">{lang === 'ko' ? '정답률' : 'Accuracy'}</div>
+                <div className="mt-0.5 font-mono text-xl font-semibold text-stone-900">
+                  {accuracyPct !== null ? `${accuracyPct}%` : '—'}
+                </div>
+              </div>
+              <div className="px-3">
+                <div className="text-[11px] text-stone-500">{lang === 'ko' ? '오답' : 'Misses'}</div>
+                <div className="mt-0.5 font-mono text-xl font-semibold text-rose-700">{missCount}</div>
+              </div>
+              <div className="px-3">
+                <div className="text-[11px] text-stone-500">{lang === 'ko' ? '시간 초과' : 'Overtime'}</div>
+                <div className="mt-0.5 font-mono text-xl font-semibold text-amber-700">{overtimeCount}</div>
+              </div>
+            </div>
+
+            {/* Compact Focus-Area Lock & Quick Links */}
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="mr-1 inline-flex items-center gap-1 text-[11px] font-semibold text-stone-500">
+                  <Lock className="h-3 w-3" />
+                  {lang === 'ko' ? '집중 영역:' : 'Focus:'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onUpdateFocusSections([])}
+                  className={`rounded-full px-3 py-1 text-[11px] font-semibold transition ${
+                    focusSections.length === 0
+                      ? 'bg-[#1B365D] text-white'
+                      : 'bg-stone-100 text-stone-600 hover:bg-stone-200'
+                  }`}
+                >
+                  {lang === 'ko' ? '전체' : 'All'}
+                </button>
+                {sections.map((sec) => {
+                  const locked = focusSections.includes(sec.id);
                   return (
                     <button
-                      key={id}
+                      key={sec.id}
                       type="button"
-                      onClick={() => {
-                        onUpdatePolicy({ autonomyMode: id });
-                        setBannerDismissed(false);
-                        setCopilotAccepted(false);
-                      }}
-                      className={`rounded border px-3 py-1 font-semibold transition ${
-                        active
-                          ? activeClass
-                          : 'border-stone-300 bg-[#FAF9F6] text-stone-700 hover:border-stone-500'
+                      onClick={() => toggleFocusLock(sec.id)}
+                      className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-semibold transition ${
+                        locked
+                          ? 'bg-[#EFF4FA] text-[#1B365D] ring-1 ring-[#1B365D]/40'
+                          : 'bg-stone-100 text-stone-600 hover:bg-stone-200'
                       }`}
                     >
-                      {lang === 'ko' ? koLabel : enLabel}
+                      {locked && <Check className="h-3 w-3" />}
+                      {sec.shortCode}
                     </button>
                   );
                 })}
+              </div>
+
+              <div className="flex items-center gap-3 text-[11px] font-semibold">
+                <button
+                  type="button"
+                  onClick={onStartDiagnostic}
+                  className="text-stone-600 hover:text-[#1B365D]"
+                >
+                  {lang === 'ko' ? '15분 진단' : 'Diagnostic'}
+                </button>
+                <span className="text-stone-300">·</span>
+                <button
+                  type="button"
+                  onClick={onJumpMock}
+                  className="text-[#1B365D] hover:underline"
+                >
+                  {lang === 'ko' ? '전 영역 모의고사 →' : 'Mock Exams →'}
+                </button>
+                <span className="text-stone-300">·</span>
+                <button
+                  type="button"
+                  onClick={onJumpPrescription}
+                  className="text-stone-600 hover:text-[#1B365D]"
+                >
+                  {lang === 'ko' ? '약점 처방 →' : 'Clinic →'}
+                </button>
               </div>
             </div>
           </section>
         );
       })()}
-
-      {/* 1. Personal Board Header + Pass/Checkout + 15-Min Diagnostic + Focus Lock */}
-      <section className="rounded-md border border-stone-300 bg-white p-6 shadow-sm">
-        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-stone-200 pb-4">
-          <div>
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="font-bold uppercase tracking-widest text-stone-500">
-                {EXAM_META[exam].name}
-              </span>
-              <span className="rounded border border-amber-400/70 bg-amber-50 px-2 py-0.5 font-mono text-[11px] font-bold text-amber-900">
-                {lang === 'ko' ? 'BandOn Demo · 공개 체험판' : 'BandOn Demo · Pilot Preview'}
-              </span>
-              <button
-                type="button"
-                onClick={onChangeExamScreen}
-                className="text-[#1B365D] underline"
-              >
-                {lang === 'ko' ? '시험 변경' : 'Change Exam'}
-              </button>
-            </div>
-            <h1 className="mt-1.5 font-serif text-2xl font-bold text-stone-900">
-              {lang === 'ko' ? '내 학습 개인 보드' : 'Personal Study Board'}
-            </h1>
-            <p className="mt-1 text-xs text-stone-600">
-              {pick(lang, EXAM_META[exam].formatSummary)}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={onStartDiagnostic}
-              className="inline-flex items-center gap-1.5 rounded bg-[#1B365D] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#142947]"
-            >
-              <Play className="h-3.5 w-3.5" />
-              {lang === 'ko' ? '15분 실력 진단 시작' : 'Start 15-Min Diagnostic'}
-            </button>
-          </div>
-        </div>
-
-        {/* Summary KPIs */}
-        <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4 text-xs">
-          <div className="rounded border border-stone-200 bg-[#FAF9F6] p-3.5">
-            <span className="text-stone-500">{lang === 'ko' ? '누적 풀이 문항' : 'Logged Attempts'}</span>
-            <div className="mt-1 font-mono text-xl font-bold text-stone-900">{totalCount}</div>
-          </div>
-          <div className="rounded border border-stone-200 bg-[#FAF9F6] p-3.5">
-            <span className="text-stone-500">{lang === 'ko' ? '누적 정답률' : 'Accuracy'}</span>
-            <div className="mt-1 font-mono text-xl font-bold text-stone-900">
-              {accuracyPct !== null ? `${accuracyPct}%` : '—'}
-            </div>
-          </div>
-          <div className="rounded border border-stone-200 bg-[#FAF9F6] p-3.5">
-            <span className="text-stone-500">{lang === 'ko' ? '누적 오답' : 'Total Misses'}</span>
-            <div className="mt-1 font-mono text-xl font-bold text-rose-700">{missCount}</div>
-          </div>
-          <div className="rounded border border-stone-200 bg-[#FAF9F6] p-3.5">
-            <span className="text-stone-500">{lang === 'ko' ? '시간 초과 문항' : 'Overtime Items'}</span>
-            <div className="mt-1 font-mono text-xl font-bold text-amber-700">{overtimeCount}</div>
-          </div>
-        </div>
-
-        {/* Focus-Area Lock Controls (Lock Study Strictly to Chosen Skills!) */}
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-stone-200 pt-4 text-xs">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1 font-bold text-stone-600">
-              <Lock className="h-3.5 w-3.5 text-[#1B365D]" />
-              {lang === 'ko' ? '집중 학습 영역 잠금:' : 'Focus Lock:'}
-            </span>
-            <button
-              type="button"
-              onClick={() => onUpdateFocusSections([])}
-              className={`rounded border px-2.5 py-1 font-semibold ${
-                focusSections.length === 0
-                  ? 'border-[#1B365D] bg-[#1B365D] text-white'
-                  : 'border-stone-300 bg-white text-stone-700 hover:bg-stone-50'
-              }`}
-            >
-              {lang === 'ko' ? '전체 영역' : 'All Skills'}
-            </button>
-            {sections.map((sec) => {
-              const locked = focusSections.includes(sec.id);
-              return (
-                <button
-                  key={sec.id}
-                  type="button"
-                  onClick={() => toggleFocusLock(sec.id)}
-                  className={`inline-flex items-center gap-1 rounded border px-2.5 py-1 font-semibold ${
-                    locked
-                      ? 'border-[#1B365D] bg-[#EFF4FA] text-[#1B365D]'
-                      : 'border-stone-300 bg-white text-stone-700 hover:bg-stone-50'
-                  }`}
-                >
-                  {locked && <Check className="h-3 w-3" />}
-                  {sec.shortCode}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={onJumpMock}
-              className="rounded border border-[#1B365D] bg-[#EFF4FA] px-3 py-1 font-semibold text-[#1B365D]"
-            >
-              {lang === 'ko' ? '모의고사 10세트 →' : '10 Mock Sets →'}
-            </button>
-            <button
-              type="button"
-              onClick={onJumpPrescription}
-              className="rounded border border-stone-300 bg-stone-50 px-3 py-1 font-semibold text-stone-800"
-            >
-              {lang === 'ko' ? '취약점 처방 →' : 'Prescriptions →'}
-            </button>
-          </div>
-        </div>
-      </section>
 
       {/* 2. OFFICIAL PART-BY-PART RUBRIC EVALUATION MATRIX (Not a raw miss dump!) */}
       <section className="rounded-md border border-stone-300 bg-white p-6 shadow-sm">
@@ -982,10 +899,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <Sparkles className="h-3.5 w-3.5" />
                 )}
                 {analyzing
-                  ? `${selectedModel}...`
+                  ? `${aiFriendlyName}...`
                   : lang === 'ko'
-                    ? `AI 분석 (${selectedModel})`
-                    : `Analyze (${selectedModel})`}
+                    ? `AI 분석 (${aiFriendlyName})`
+                    : `Analyze (${aiFriendlyName})`}
               </button>
             </div>
 
@@ -1022,8 +939,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </p>
                 <p className="mt-1">
                   {lang === 'ko'
-                    ? `상단 [AI 분석 (${selectedModel})] 버튼으로 원인과 우선 학습 순서를 확인하세요.`
-                    : `Click [Analyze (${selectedModel})] above.`}
+                    ? `상단 [AI 분석 (${aiFriendlyName})] 버튼으로 원인과 우선 학습 순서를 확인하세요.`
+                    : `Click [Analyze (${aiFriendlyName})] above.`}
                 </p>
               </div>
             )}
@@ -1156,55 +1073,88 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </button>
 
         {showSettings && (
-          <div className="mt-4 grid gap-4 border-t border-stone-200 pt-4 text-xs md:grid-cols-3">
-            <div>
-              <div className="mb-1 flex justify-between font-semibold">
-                <span>{lang === 'ko' ? '취약 유형 출제 비중' : 'Weakness Ratio'}</span>
-                <span className="font-mono">{policy.weaknessRatio}%</span>
+          <div className="mt-4 space-y-4 border-t border-stone-200 pt-4 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold text-stone-700">
+                {lang === 'ko' ? 'AI 학습 제어 방식' : 'AI Control Mode'}
+              </span>
+              <div className="inline-flex flex-wrap gap-1.5">
+                {(
+                  [
+                    ['autopilot', '자동 맞춤', 'Auto-Adapt'],
+                    ['copilot', '제안 후 승인', 'Co-Pilot'],
+                    ['manual', '직접 고정', 'Manual'],
+                  ] as const
+                ).map(([id, koLabel, enLabel]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => {
+                      onUpdatePolicy({ autonomyMode: id });
+                      setBannerDismissed(false);
+                      setCopilotAccepted(false);
+                    }}
+                    className={`rounded-lg border px-3 py-1 font-semibold transition ${
+                      policy.autonomyMode === id
+                        ? 'border-[#1B365D] bg-[#1B365D] text-white'
+                        : 'border-stone-200 bg-stone-50 text-stone-700 hover:border-stone-400'
+                    }`}
+                  >
+                    {lang === 'ko' ? koLabel : enLabel}
+                  </button>
+                ))}
               </div>
-              <input
-                type="range"
-                min={50}
-                max={90}
-                step={5}
-                value={policy.weaknessRatio}
-                onChange={(e) => onUpdatePolicy({ weaknessRatio: Number(e.target.value) })}
-                className="w-full accent-[#1B365D]"
-              />
             </div>
-            <div>
-              <div className="mb-1 flex justify-between font-semibold">
-                <span>{lang === 'ko' ? '음원 배속' : 'Audio Speed'}</span>
-                <span className="font-mono">{policy.playbackSpeed.toFixed(2)}x</span>
+            <div className="grid gap-4 md:grid-cols-3">
+              <div>
+                <div className="mb-1 flex justify-between font-semibold">
+                  <span>{lang === 'ko' ? '취약 유형 출제 비중' : 'Weakness Ratio'}</span>
+                  <span className="font-mono">{policy.weaknessRatio}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={50}
+                  max={90}
+                  step={5}
+                  value={policy.weaknessRatio}
+                  onChange={(e) => onUpdatePolicy({ weaknessRatio: Number(e.target.value) })}
+                  className="w-full accent-[#1B365D]"
+                />
               </div>
-              <input
-                type="range"
-                min={0.85}
-                max={1.2}
-                step={0.05}
-                value={policy.playbackSpeed}
-                onChange={(e) => onUpdatePolicy({ playbackSpeed: Number(e.target.value) })}
-                className="w-full accent-[#1B365D]"
-              />
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdatePolicy({
-                    feedbackDepth: policy.feedbackDepth === 'top2' ? 'full' : 'top2',
-                  })
-                }
-                className="rounded border border-stone-300 bg-stone-50 px-3 py-1.5 font-semibold text-stone-800"
-              >
-                {policy.feedbackDepth === 'top2'
-                  ? lang === 'ko'
-                    ? 'Writing 첨삭: 핵심 2건'
-                    : 'Writing: Top-2'
-                  : lang === 'ko'
-                    ? 'Writing 첨삭: 전체'
-                    : 'Writing: Full'}
-              </button>
+              <div>
+                <div className="mb-1 flex justify-between font-semibold">
+                  <span>{lang === 'ko' ? '음원 배속' : 'Audio Speed'}</span>
+                  <span className="font-mono">{policy.playbackSpeed.toFixed(2)}x</span>
+                </div>
+                <input
+                  type="range"
+                  min={0.85}
+                  max={1.2}
+                  step={0.05}
+                  value={policy.playbackSpeed}
+                  onChange={(e) => onUpdatePolicy({ playbackSpeed: Number(e.target.value) })}
+                  className="w-full accent-[#1B365D]"
+                />
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdatePolicy({
+                      feedbackDepth: policy.feedbackDepth === 'top2' ? 'full' : 'top2',
+                    })
+                  }
+                  className="rounded-lg border border-stone-200 bg-stone-50 px-3 py-1.5 font-semibold text-stone-800 hover:border-stone-300"
+                >
+                  {policy.feedbackDepth === 'top2'
+                    ? lang === 'ko'
+                      ? 'Writing 첨삭: 핵심 2건'
+                      : 'Writing: Top-2'
+                    : lang === 'ko'
+                      ? 'Writing 첨삭: 전체'
+                      : 'Writing: Full'}
+                </button>
+              </div>
             </div>
           </div>
         )}

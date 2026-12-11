@@ -31,6 +31,7 @@ import {
 interface AccountAuthModalProps {
   lang: Lang;
   open: boolean;
+  initialTab?: 'account' | 'ai_engine';
   onClose: () => void;
   user: User | null;
   syncStatus: string | null;
@@ -39,11 +40,13 @@ interface AccountAuthModalProps {
   onExportBackup: () => void;
   onImportBackup: (jsonText: string) => void;
   onUserChanged: (user: User | null) => void;
+  onAiPrefsChanged?: () => void;
 }
 
 export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
   lang,
   open,
+  initialTab = 'account',
   onClose,
   user,
   syncStatus,
@@ -52,8 +55,14 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
   onExportBackup,
   onImportBackup,
   onUserChanged,
+  onAiPrefsChanged,
 }) => {
-  const [tab, setTab] = useState<'account' | 'ai_engine'>('account');
+  const [tab, setTab] = useState<'account' | 'ai_engine'>(initialTab);
+  const [copiedMcp, setCopiedMcp] = useState(false);
+
+  React.useEffect(() => {
+    if (open) setTab(initialTab);
+  }, [open, initialTab]);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [isSignUp, setIsSignUp] = useState(false);
@@ -106,10 +115,11 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
       byokProvider,
       byokApiKey: byokKey.trim(),
     });
+    onAiPrefsChanged?.();
     setPrefsSavedMsg(
       lang === 'ko'
-        ? '적용 완료 (BYOK 키는 브라우저 메모리에만 유지되며 서버·저장소에 절대 저장되지 않습니다).'
-        : 'Applied (BYOK keys live strictly in browser RAM and are never stored).'
+        ? '적용 완료 (입력한 키는 이 탭의 메모리에만 유지되며 서버·저장소에 절대 저장되지 않습니다).'
+        : 'Applied (keys live strictly in browser RAM and are never stored).'
     );
     window.setTimeout(() => setPrefsSavedMsg(null), 3500);
   };
@@ -196,104 +206,84 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
               ) : (
                 <div className="space-y-3">
                   {!supaReady && (
-                    <div className="rounded border border-amber-300 bg-amber-50 p-3 text-[11px] leading-relaxed text-amber-950">
-                      <strong>
-                        {lang === 'ko'
-                          ? '클라우드 로그인 활성화 안내 (무료 2분 설정):'
-                          : 'Cloud Auth Setup (2-Min Free):'}
-                      </strong>{' '}
+                    <div className="rounded border border-stone-200 bg-[#FAF9F6] p-3 text-[11px] leading-relaxed text-stone-700">
                       {lang === 'ko'
-                        ? '무료 Supabase에서 supabase/schema.sql 실행 후 Vercel 환경 변수에 VITE_SUPABASE_URL · VITE_SUPABASE_ANON_KEY를 넣으면 아래 Google · Apple(맥) · 이메일 로그인이 즉시 작동합니다.'
-                        : 'Run supabase/schema.sql in Supabase and add VITE_SUPABASE_URL & VITE_SUPABASE_ANON_KEY in Vercel to activate these buttons.'}
+                        ? '현재 공개 체험 버전에서는 로그인 없이도 모든 학습 기록·FSRS 단어장·개인 템플릿이 이 브라우저에 자동 저장되며, 아래에서 백업 파일로 언제든 옮길 수 있습니다.'
+                        : 'In this public preview, your study history, FSRS deck, and templates save automatically in this browser—and you can transfer them anytime via JSON backup below.'}
                     </div>
                   )}
 
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!supaReady) {
-                          setAuthMsg(
-                            lang === 'ko'
-                              ? 'Vercel 환경 변수에 VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY를 연결하면 Google 로그인이 바로 열립니다.'
-                              : 'Add VITE_SUPABASE_URL & VITE_SUPABASE_ANON_KEY in Vercel to activate Google Sign-In.'
-                          );
-                          return;
-                        }
-                        void signInWithGoogle();
-                      }}
-                      className="rounded border border-stone-300 bg-white py-2 font-bold text-stone-900 hover:bg-stone-50"
-                    >
-                      {lang === 'ko' ? 'G Google로 계속하기' : 'Continue with Google'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!supaReady) {
-                          setAuthMsg(
-                            lang === 'ko'
-                              ? 'Supabase Authentication → Providers → Apple 활성화 후 Vercel에 키를 연결하면 Apple(맥) 로그인이 바로 열립니다.'
-                              : 'Enable Apple provider in Supabase Auth & connect env vars in Vercel.'
-                          );
-                          return;
-                        }
-                        void signInWithApple();
-                      }}
-                      className="rounded bg-stone-900 py-2 font-bold text-white hover:bg-stone-800"
-                    >
-                      {lang === 'ko' ? ' Apple(맥)로 계속하기' : 'Continue with Apple'}
-                    </button>
-                  </div>
+                  {supaReady && (
+                    <>
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        <button
+                          type="button"
+                          onClick={() => void signInWithGoogle()}
+                          className="rounded border border-stone-300 bg-white py-2 font-bold text-stone-900 hover:bg-stone-50"
+                        >
+                          {lang === 'ko' ? 'G Google로 계속하기' : 'Continue with Google'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void signInWithApple()}
+                          className="rounded bg-stone-900 py-2 font-bold text-white hover:bg-stone-800"
+                        >
+                          {lang === 'ko' ? ' Apple로 계속하기' : 'Continue with Apple'}
+                        </button>
+                      </div>
 
-                  <div className="text-center text-[11px] text-stone-400">
-                    {lang === 'ko' ? '또는 이메일로 로그인 / 회원가입' : 'or Sign In / Sign Up with Email'}
-                  </div>
-                  <form onSubmit={handleEmailAuth} className="space-y-2">
-                    <input
-                      type="email"
-                      required
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="name@example.com"
-                      className="w-full rounded border border-stone-300 px-3 py-2 text-xs"
-                    />
-                    <input
-                      type="password"
-                      required
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder={lang === 'ko' ? '비밀번호 (6자 이상)' : 'Password (6+ chars)'}
-                      className="w-full rounded border border-stone-300 px-3 py-2 text-xs"
-                    />
-                    <div className="flex items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setIsSignUp((v) => !v)}
-                        className="text-[11px] font-semibold text-[#1B365D] underline"
-                      >
-                        {isSignUp
-                          ? lang === 'ko'
-                            ? '이미 계정이 있나요? 로그인'
-                            : 'Have an account? Sign In'
-                          : lang === 'ko'
-                            ? '처음이신가요? 이메일 회원가입'
-                            : 'New here? Sign Up with Email'}
-                      </button>
-                      <button
-                        type="submit"
-                        disabled={busy}
-                        className="rounded bg-[#1B365D] px-4 py-1.5 font-semibold text-white disabled:opacity-40"
-                      >
-                        {isSignUp
-                          ? lang === 'ko'
-                            ? '이메일 가입하기'
-                            : 'Sign Up'
-                          : lang === 'ko'
-                            ? '이메일 로그인'
-                            : 'Sign In'}
-                      </button>
-                    </div>
-                  </form>
+                      <div className="text-center text-[11px] text-stone-400">
+                        {lang === 'ko' ? '또는 이메일로 로그인 / 회원가입' : 'or Sign In / Sign Up with Email'}
+                      </div>
+                      <form onSubmit={handleEmailAuth} className="space-y-2">
+                        <input
+                          type="email"
+                          required
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
+                          placeholder="name@example.com"
+                          className="w-full rounded border border-stone-300 px-3 py-2 text-xs"
+                        />
+                        <input
+                          type="password"
+                          required
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder={lang === 'ko' ? '비밀번호 (6자 이상)' : 'Password (6+ chars)'}
+                          className="w-full rounded border border-stone-300 px-3 py-2 text-xs"
+                        />
+                        <div className="flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setIsSignUp((v) => !v)}
+                            className="text-[11px] font-semibold text-[#1B365D] underline"
+                          >
+                            {isSignUp
+                              ? lang === 'ko'
+                                ? '이미 계정이 있나요? 로그인'
+                                : 'Have an account? Sign In'
+                              : lang === 'ko'
+                                ? '처음이신가요? 이메일 회원가입'
+                                : 'New here? Sign Up with Email'}
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={busy}
+                            className="rounded bg-[#1B365D] px-4 py-1.5 font-semibold text-white disabled:opacity-40"
+                          >
+                            {isSignUp
+                              ? lang === 'ko'
+                                ? '이메일 가입하기'
+                                : 'Sign Up'
+                              : lang === 'ko'
+                                ? '이메일 로그인'
+                                : 'Sign In'}
+                          </button>
+                        </div>
+                      </form>
+                    </>
+                  )}
+
                   {authMsg && (
                     <div className="rounded border border-amber-200 bg-amber-50 p-2.5 text-[11px] text-amber-950">
                       {authMsg}
@@ -335,41 +325,57 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
             </>
           ) : (
             <div className="space-y-4">
-              {/* 1. Local-Only Personal Subscription CLI Bridge */}
-              <div className="rounded border border-stone-200 bg-[#FAF9F6] p-3.5">
-                <div className="flex items-center justify-between gap-2">
-                  <strong className="inline-flex items-center gap-1.5 text-stone-900">
-                    <Terminal className="h-3.5 w-3.5 text-[#1B365D]" />
+              {/* 1. Claude / ChatGPT Subscription App Connection via MCP (Public Web Official Method) */}
+              <div className="rounded border border-purple-200 bg-purple-50/60 p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <strong className="text-stone-900">
                     {lang === 'ko'
-                      ? '내 PC 로컬 구독 CLI 브리지 (Claude / Codex / Gemini)'
-                      : 'Local-Only Personal Subscription CLI Bridge'}
+                      ? 'Claude Pro · ChatGPT Plus 구독 앱에서 바로 연동 (MCP)'
+                      : 'Connect from Claude Pro / ChatGPT Plus App (MCP)'}
                   </strong>
-                  <span
-                    className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${
-                      !isCloud && availableClis.length > 0
-                        ? 'bg-emerald-100 text-emerald-900'
-                        : 'bg-stone-200 text-stone-600'
-                    }`}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const mcpUrl = `${window.location.origin}/mcp`;
+                      void navigator.clipboard?.writeText(mcpUrl);
+                      setCopiedMcp(true);
+                      window.setTimeout(() => setCopiedMcp(false), 1800);
+                    }}
+                    className="rounded bg-[#6D28D9] px-2.5 py-1 text-[10px] font-bold text-white hover:bg-[#5B21B6]"
                   >
-                    {isCloud
+                    {copiedMcp
                       ? lang === 'ko'
-                        ? '클라우드 보안 잠금'
-                        : 'Cloud Locked'
-                      : availableClis.length > 0
-                        ? `${availableClis.length} CLI Ready`
-                        : 'Local Only'}
-                  </span>
+                        ? 'MCP 주소 복사됨!'
+                        : 'Copied!'
+                      : lang === 'ko'
+                        ? 'MCP 주소 복사'
+                        : 'Copy MCP URL'}
+                  </button>
                 </div>
-                <p className="mt-1 text-[11px] leading-relaxed text-stone-600">
-                  {isCloud
-                    ? lang === 'ko'
-                      ? '약관 보호를 위해 공개 서버에서는 구독 CLI 브리지가 자동 비활성화됩니다. Claude/ChatGPT 앱에서 BandOn MCP(/mcp)를 연결하거나 아래 BYOK/무료 엔진을 사용하세요.'
-                      : 'Subscription CLI bridge is disabled on public cloud hosts for ToS safety. Connect BandOn MCP (/mcp) inside Claude/ChatGPT apps or use BYOK below.'
-                    : lang === 'ko'
-                      ? '내 컴퓨터에서 로컬 실행 중일 때 로그인된 Claude · Codex · Antigravity CLI를 직접 채점 엔진으로 사용할 수 있습니다.'
-                      : 'When running locally on your computer, select your logged-in CLI to grade essays/speaking with your personal subscription.'}
+                <p className="mt-1 text-[11px] leading-relaxed text-stone-700">
+                  {lang === 'ko'
+                    ? 'Claude/ChatGPT 앱 설정의 커스텀 커넥터(MCP)에 아래 주소를 추가하면 추가 API 요금 없이 본인 구독 모델로 BandOn 캘린더·오픈사전·취약점 분석을 바로 쓸 수 있습니다.'
+                    : 'Add this URL to your Claude/ChatGPT custom MCP connector to use BandOn tools with your existing subscription.'}
                 </p>
-                {!isCloud && (
+                <div className="mt-1.5 rounded border border-purple-200 bg-white px-2.5 py-1 font-mono text-[11px] text-purple-950">
+                  {typeof window !== 'undefined' ? `${window.location.origin}/mcp` : 'https://bandon-ten.vercel.app/mcp'}
+                </div>
+              </div>
+
+              {/* 2. Local-Only Personal Subscription CLI Bridge (Hidden on public cloud unless local!) */}
+              {!isCloud && (
+                <div className="rounded border border-stone-200 bg-[#FAF9F6] p-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <strong className="inline-flex items-center gap-1.5 text-stone-900">
+                      <Terminal className="h-3.5 w-3.5 text-[#1B365D]" />
+                      {lang === 'ko'
+                        ? '내 PC 로컬 구독 CLI 직접 연결 (Claude / Codex / Gemini)'
+                        : 'Local Personal Subscription CLI Bridge'}
+                    </strong>
+                    <span className="rounded bg-emerald-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-900">
+                      {availableClis.length} CLI Ready
+                    </span>
+                  </div>
                   <div className="mt-2.5 flex flex-wrap gap-1.5">
                     {(['', 'claude', 'codex', 'agy'] as LocalCliChoice[]).map((cli) => {
                       const disabled = cli !== '' && !availableClis.includes(cli);
@@ -387,8 +393,8 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
                         >
                           {cli === ''
                             ? lang === 'ko'
-                              ? '기본 (Ollama / 무료 API)'
-                              : 'Default (Ollama / Free)'
+                              ? '기본 엔진 (무료 오픈 모델)'
+                              : 'Default Free Engine'
                             : cli === 'claude'
                               ? 'Claude CLI'
                               : cli === 'codex'
@@ -398,19 +404,21 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
                       );
                     })}
                   </div>
-                )}
-              </div>
+                </div>
+              )}
 
-              {/* 2. Ephemeral In-Memory BYOK */}
+              {/* 3. Ephemeral In-Memory BYOK (ChatGPT / Claude / Gemini / Groq) */}
               <div className="rounded border border-stone-200 bg-white p-3.5">
                 <div className="flex items-center gap-1.5 font-bold text-stone-900">
                   <KeyRound className="h-3.5 w-3.5 text-[#6D28D9]" />
-                  {lang === 'ko' ? '개인 API 키 임시 연결 (BYOK · 메모리 전용)' : 'Bring Your Own Key (RAM-Only)'}
+                  {lang === 'ko'
+                    ? '외부 AI 직접 연결 (ChatGPT · Claude · Gemini · Groq)'
+                    : 'Connect External AI (ChatGPT · Claude · Gemini · Groq)'}
                 </div>
                 <p className="mt-1 text-[11px] text-stone-600">
                   {lang === 'ko'
-                    ? '선택 사항입니다. 입력한 키는 이 탭의 메모리에만 유지되며 서버·DB·브라우저 저장소에 절대 기록되지 않습니다.'
-                    : 'Optional. Your key stays strictly in tab memory and is never persisted or logged.'}
+                    ? '기본 무료 AI(Apache-2.0 상업 안전 오픈 모델) 외에 원하시는 모델의 API 키를 임시 연결할 수 있습니다. 키는 이 탭 메모리에만 유지됩니다.'
+                    : 'Optionally connect OpenAI, Anthropic, Gemini, or Groq. Keys stay strictly in tab memory and are never stored.'}
                 </p>
                 <div className="mt-2.5 grid gap-2 sm:grid-cols-3">
                   <select
@@ -418,11 +426,11 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
                     onChange={(e) => setByokProvider(e.target.value as ByokProviderChoice)}
                     className="rounded border border-stone-300 bg-white px-2.5 py-1.5 text-xs font-semibold"
                   >
-                    <option value="">{lang === 'ko' ? '사용 안 함 (무료 기본)' : 'Off (Free Default)'}</option>
+                    <option value="">{lang === 'ko' ? '기본 무료 AI 사용' : 'Use Default Free AI'}</option>
+                    <option value="openai">ChatGPT (OpenAI)</option>
+                    <option value="anthropic">Claude (Anthropic)</option>
+                    <option value="gemini">Gemini (Google)</option>
                     <option value="groq">Groq</option>
-                    <option value="gemini">Google Gemini</option>
-                    <option value="openai">OpenAI</option>
-                    <option value="anthropic">Anthropic Claude</option>
                   </select>
                   <input
                     type="password"
