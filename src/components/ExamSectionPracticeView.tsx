@@ -13,6 +13,7 @@ import {
 import type {
   ErrorFlagRecord,
   ExamTrack,
+  FSRSCard,
   GatewayConfig,
   GatewayTraceEvent,
   Lang,
@@ -46,6 +47,7 @@ import {
 } from './ExamVisuals';
 import { WritingCoachView } from './WritingCoachView';
 import { SpeakingLabView } from './SpeakingLabView';
+import { InteractivePassage } from './InteractivePassage';
 
 interface ExamSectionPracticeViewProps {
   lang: Lang;
@@ -70,6 +72,7 @@ interface ExamSectionPracticeViewProps {
   ) => void;
   onDeleteTemplate: (id: string) => void;
   onSaveSpokenLog: (prompt: string, transcript: string) => void;
+  onAddWordToFsrs?: (card: FSRSCard) => void;
   onRecordAttempt: (attempt: AttemptRecord) => void;
   onResetTaskHistory: (taskId: string) => void;
   onAddTraces: (traces: GatewayTraceEvent[]) => void;
@@ -133,6 +136,7 @@ export const ExamSectionPracticeView: React.FC<ExamSectionPracticeViewProps> = (
   onSaveTemplate,
   onDeleteTemplate,
   onSaveSpokenLog,
+  onAddWordToFsrs,
   onRecordAttempt,
   onResetTaskHistory,
   onAddTraces,
@@ -218,7 +222,10 @@ export const ExamSectionPracticeView: React.FC<ExamSectionPracticeViewProps> = (
     return [...matchingGenerated, ...preVerified, ...core];
   }, [isViewingAllInSection, sectionQuestionItems, activeTask, matchingGenerated, exam, activeSection]);
 
-  const handleGenerateOpenContentQuestion = async () => {
+  const handleGenerateOpenContentQuestion = async (mistakeTarget?: {
+    targetPattern: string;
+    missedTopic: string;
+  }) => {
     setGeneratingOpenItem(true);
     setOpenGenNotice(null);
     try {
@@ -230,6 +237,8 @@ export const ExamSectionPracticeView: React.FC<ExamSectionPracticeViewProps> = (
           section: activeSection,
           model: selectedModel,
           lang,
+          targetPattern: mistakeTarget?.targetPattern,
+          missedTopic: mistakeTarget?.missedTopic,
         }),
       });
       if (r.ok) {
@@ -250,9 +259,13 @@ export const ExamSectionPracticeView: React.FC<ExamSectionPracticeViewProps> = (
           setQIdx(0);
           resetQuestionState();
           setOpenGenNotice(
-            lang === 'ko'
-              ? `🟢 ${j.sourceAttribution.sourceName} (${j.sourceAttribution.license}) 기반 새 문제 추가됨 (${j.modelUsed})`
-              : `🟢 Added new ${j.sourceAttribution.sourceName} (${j.sourceAttribution.license}) item (${j.modelUsed})`
+            mistakeTarget
+              ? lang === 'ko'
+                ? `✨ 방금 틀린 유형(${mistakeTarget.targetPattern}) 맞춤 AI 변형 문제가 출제되었습니다 (${j.modelUsed})`
+                : `✨ Generated targeted variant for missed pattern (${mistakeTarget.targetPattern}) via ${j.modelUsed}`
+              : lang === 'ko'
+                ? `🟢 ${j.sourceAttribution.sourceName} (${j.sourceAttribution.license}) 기반 새 문제 추가됨 (${j.modelUsed})`
+                : `🟢 Added new ${j.sourceAttribution.sourceName} (${j.sourceAttribution.license}) item (${j.modelUsed})`
           );
         }
       }
@@ -830,23 +843,15 @@ export const ExamSectionPracticeView: React.FC<ExamSectionPracticeViewProps> = (
                 <GreQuantDiagramSvg showProofOverlay={submitted} />
               ) : (
                 <>
-                  <div className="whitespace-pre-line exam-serif text-[15px] leading-7 text-stone-800">
-                    {(() => {
-                      if (!submitted || !currentQ.evidenceSpan) return currentQ.passage;
-                      const needle = currentQ.evidenceSpan.trim();
-                      const idx = currentQ.passage.toLowerCase().indexOf(needle.toLowerCase());
-                      if (idx < 0 || needle.length < 6) return currentQ.passage;
-                      return (
-                        <>
-                          {currentQ.passage.slice(0, idx)}
-                          <mark className="rounded bg-amber-200/80 px-1 py-0.5 font-semibold text-stone-950 ring-1 ring-amber-400">
-                            {currentQ.passage.slice(idx, idx + needle.length)}
-                          </mark>
-                          {currentQ.passage.slice(idx + needle.length)}
-                        </>
-                      );
-                    })()}
-                  </div>
+                  <InteractivePassage
+                    lang={lang}
+                    exam={exam}
+                    passage={currentQ.passage}
+                    evidenceSpan={currentQ.evidenceSpan}
+                    showEvidenceHighlight={submitted}
+                    playbackSpeed={policy.playbackSpeed}
+                    onAddWordToFsrs={onAddWordToFsrs}
+                  />
                   {currentQ.visualType === 'ielts_green_roof' && <IeltsGreenRoofDiagramSvg />}
                   {currentQ.visualType === 'toefl_campus_map' && <ToeflCampusMapSvg />}
                 </>
@@ -966,6 +971,29 @@ export const ExamSectionPracticeView: React.FC<ExamSectionPracticeViewProps> = (
                   >
                     {lang === 'ko' ? '답안 제출' : 'Submit Answer'}
                   </button>
+
+                  {submitted && !lastCorrect && (
+                    <button
+                      type="button"
+                      disabled={generatingOpenItem}
+                      onClick={() =>
+                        void handleGenerateOpenContentQuestion({
+                          targetPattern: pick(lang, currentQ.patternLabel),
+                          missedTopic: currentQ.title,
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 rounded bg-[#6D28D9] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#5B21B6] disabled:opacity-50"
+                    >
+                      {generatingOpenItem ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="h-3.5 w-3.5" />
+                      )}
+                      {lang === 'ko'
+                        ? '✨ 방금 틀린 유형 AI 변형 1문항 더 풀기'
+                        : '✨ Practice 1 More AI Variant of Missed Type'}
+                    </button>
+                  )}
 
                   {submitted && taskQuestions.length > 1 && (
                     <button

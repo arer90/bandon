@@ -4376,11 +4376,18 @@ app.post("/api/v1/open-content/generate-item", async (req, res) => {
   const section = String(req.body?.section ?? (exam === "gre" ? "verbal" : "reading"));
   const model = req.body?.model === "gpt-oss:20b" ? "gpt-oss:20b" : "qwen3:8b";
   const lang = req.body?.lang === "en" ? "en" : "ko";
+  const targetPattern = maskPII(String(req.body?.targetPattern ?? "").trim()).sanitizedText;
+  const missedTopic = maskPII(String(req.body?.missedTopic ?? "").trim()).sanitizedText;
+  const overrides = extractRequestAiOverrides(req);
+  if (overrides.cliBlockedOnCloud) {
+    res.status(403).json({ ok: false, error: "Local subscription CLI mode is disabled on cloud deployments." });
+    return;
+  }
   const gw = guardPublicLlmInput({
     clientKey: req.ip || "local",
     route: "/api/v1/open-content/generate-item",
     exam,
-    rawInput: `${exam} ${section}`
+    rawInput: `${exam} ${section} ${targetPattern} ${missedTopic}`
   });
   if (!gw.ok) {
     res.status(gw.statusCode).json({ ok: false, error: gw.error });
@@ -4396,17 +4403,47 @@ app.post("/api/v1/open-content/generate-item", async (req, res) => {
   const sysPrompt = `You create original, copyright-free ${exam.toUpperCase()} ${section.toUpperCase()} multiple-choice practice questions inspired ONLY by public-domain/CC-BY-4.0 academic topics (never copy copyrighted articles).
 Return ONLY valid JSON with keys:
 - title (string, concise English title)
-- passage (string, 90-120 words original academic English paragraph)
+- passage (string, 100-140 words original academic English paragraph)
 - question (string, clear exam-style question)
 - choices (array of 4 objects: [{"key":"A","text":"..."},{"key":"B","text":"..."},{"key":"C","text":"..."},{"key":"D","text":"..."}])
 - correctAnswer ("A" | "B" | "C" | "D")
 - evidenceSpan (exact short quote from passage proving the answer)
 - explanationKo (concise Korean explanation, 1-2 sentences)
 - explanationEn (concise English explanation, 1-2 sentences)`;
-  const userPrompt = `Create 1 brand-new original ${exam.toUpperCase()} ${section} practice item on this CC BY 4.0 / Public Domain topic: "${seed.topic}". Ensure ONLY ONE choice is unequivocally correct.`;
+  const userPrompt = targetPattern ? `Create 1 brand-new original ${exam.toUpperCase()} ${section} practice item specifically targeting the learner's missed question pattern: "${targetPattern}"${missedTopic ? ` (different fresh topic from "${missedTopic}")` : ""}. Use an open CC BY 4.0 / Public Domain academic theme like "${seed.topic}". Ensure ONLY ONE choice is unequivocally correct.` : `Create 1 brand-new original ${exam.toUpperCase()} ${section} practice item on this CC BY 4.0 / Public Domain topic: "${seed.topic}". Ensure ONLY ONE choice is unequivocally correct.`;
   let generated = null;
   let modelUsed = "open-content-verified";
-  try {
+  if (overrides.localCli) {
+    const cli = await callLocalSubscriptionCliJson({
+      provider: overrides.localCli,
+      systemPrompt: sysPrompt,
+      userPrompt
+    });
+    if (cli.ok && cli.parsed) {
+      const v = validateGeneratedMcq(cli.parsed);
+      if (v) {
+        generated = v;
+        modelUsed = cli.modelId;
+      }
+    }
+  }
+  if (!generated && overrides.byok) {
+    const byokRes = await callByokLlmJson({
+      byok: overrides.byok,
+      systemPrompt: sysPrompt,
+      userPrompt,
+      maxTokens: 1400,
+      temperature: 0.45
+    });
+    if (byokRes.ok && byokRes.parsed) {
+      const v = validateGeneratedMcq(byokRes.parsed);
+      if (v) {
+        generated = v;
+        modelUsed = byokRes.modelId;
+      }
+    }
+  }
+  if (!generated) try {
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), 15e3);
     const r = await fetch(`${OLLAMA_HOST2}/api/chat`, {
@@ -4471,8 +4508,8 @@ Return ONLY valid JSON with keys:
       section,
       format: "mcq",
       paceSec: 75,
-      patternTag: `${exam}_open_generated`,
-      patternLabel: { ko: `\uC624\uD508 \uCF58\uD150\uCE20 AI \uBCC0\uD615 (${seed.license})`, en: `Open-Content AI Item (${seed.license})` },
+      patternTag: targetPattern ? `${exam}_mistake_variant` : `${exam}_open_generated`,
+      patternLabel: targetPattern ? { ko: `\uC624\uB2F5 \uC9D1\uC911 \uBCC0\uD615 \xB7 ${targetPattern}`, en: `Mistake Variant \xB7 ${targetPattern}` } : { ko: `\uC624\uD508 \uCF58\uD150\uCE20 AI \uBCC0\uD615 (${seed.license})`, en: `Open-Content AI Item (${seed.license})` },
       subType: `BandOn Original \xB7 ${seed.sourceName} Topic (${seed.license})`,
       title: item.title,
       passage: item.passage,
@@ -4490,6 +4527,117 @@ Return ONLY valid JSON with keys:
         en: item.explanationEn || seed.fallback.explanationEn
       }
     }
+  });
+});
+app.post("/api/v1/open-content/generate-mock-set", async (req, res) => {
+  const exam = String(req.body?.exam ?? "toefl2026");
+  const model = req.body?.model === "gpt-oss:20b" ? "gpt-oss:20b" : "qwen3:8b";
+  const lang = req.body?.lang === "en" ? "en" : "ko";
+  const overrides = extractRequestAiOverrides(req);
+  if (overrides.cliBlockedOnCloud) {
+    res.status(403).json({ ok: false, error: "Local subscription CLI mode is disabled on cloud deployments." });
+    return;
+  }
+  const gw = guardPublicLlmInput({
+    clientKey: req.ip || "local",
+    route: "/api/v1/open-content/generate-mock-set",
+    exam,
+    rawInput: `${exam} mock_set`
+  });
+  if (!gw.ok) {
+    res.status(gw.statusCode).json({ ok: false, error: gw.error });
+    return;
+  }
+  const section = exam === "gre" ? "verbal" : "reading";
+  const sysPrompt = `You create a fresh 3-question ${exam.toUpperCase()} exam-style original mini mock set (copyright-free academic passages; never copy ETS/Cambridge text).
+Return ONLY valid JSON:
+{"setTitle":"concise English mock set title","items":[{"title":"...","passage":"95-130 words original academic paragraph","question":"...","choices":[{"key":"A","text":"..."},{"key":"B","text":"..."},{"key":"C","text":"..."},{"key":"D","text":"..."}],"correctAnswer":"A","evidenceSpan":"exact quote from passage","explanationKo":"1-2 sentence Korean explanation","explanationEn":"1-2 sentence English explanation"}]}
+Create exactly 3 distinct items covering: (1) Inference/Main Idea, (2) Contrast/TFNG or Exception, (3) Vocabulary-in-Context/Logic.`;
+  const userPrompt = `Generate 3 brand-new original ${exam.toUpperCase()} exam-style questions across distinct academic domains (environmental science, history/archaeology, cognitive science/economics).`;
+  let validItems = [];
+  let setTitle = `${exam.toUpperCase()} AI Original Mock Set`;
+  let modelUsed = "open-mock-verified";
+  const tryExtractSet = (parsed, usedModel) => {
+    if (!parsed || typeof parsed !== "object") return;
+    const obj = parsed;
+    if (Array.isArray(obj.items)) {
+      const checked = obj.items.map((it) => validateGeneratedMcq(it)).filter((v) => v !== null);
+      if (checked.length >= 2) {
+        validItems = checked.slice(0, 3);
+        if (obj.setTitle) setTitle = String(obj.setTitle).trim();
+        modelUsed = usedModel;
+      }
+    }
+  };
+  if (overrides.localCli) {
+    const cli = await callLocalSubscriptionCliJson({
+      provider: overrides.localCli,
+      systemPrompt: sysPrompt,
+      userPrompt
+    });
+    if (cli.ok && cli.parsed) tryExtractSet(cli.parsed, cli.modelId);
+  }
+  if (validItems.length === 0 && overrides.byok) {
+    const byokRes = await callByokLlmJson({
+      byok: overrides.byok,
+      systemPrompt: sysPrompt,
+      userPrompt,
+      maxTokens: 2400,
+      temperature: 0.5
+    });
+    if (byokRes.ok && byokRes.parsed) tryExtractSet(byokRes.parsed, byokRes.modelId);
+  }
+  if (validItems.length === 0) {
+    const cloud = await callCloudFreeLlmJson({
+      modelAlias: model,
+      systemPrompt: sysPrompt,
+      userPrompt,
+      maxTokens: 2400,
+      temperature: 0.5
+    });
+    if (cloud.ok && cloud.parsed) tryExtractSet(cloud.parsed, cloud.modelId);
+  }
+  const seedPool = OPEN_CONTENT_SEEDS[exam] ?? OPEN_CONTENT_SEEDS.toefl2026;
+  if (validItems.length === 0) {
+    validItems = seedPool.map((s) => s.fallback);
+  }
+  const setId = `ai_mock_${Date.now()}`;
+  const questions = validItems.map((it, i) => ({
+    id: `${setId}_q${i + 1}`,
+    taskId: setId,
+    exam,
+    section,
+    format: "mcq",
+    paceSec: 75,
+    patternTag: `${exam}_ai_mock_q${i + 1}`,
+    patternLabel: {
+      ko: `AI \uAE30\uCD9C\uD615 \uBAA8\uC758 Q${i + 1}`,
+      en: `AI Exam-Style Mock Q${i + 1}`
+    },
+    subType: `AI Mock (${modelUsed})`,
+    title: it.title,
+    passage: it.passage,
+    question: it.question,
+    choices: it.choices,
+    correctAnswer: it.correctAnswer,
+    evidenceSpan: it.evidenceSpan,
+    ruleTitle: { ko: "\uC2E4\uC804 \uADFC\uAC70 \uAD6C\uC808 \uB300\uC870", en: "Exam Evidence Verification" },
+    ruleSummary: {
+      ko: "AI\uAC00 \uCD5C\uC2E0 \uAE30\uCD9C \uCD9C\uC81C \uD328\uD134\uC5D0 \uB9DE\uCDB0 \uC0DD\uC131\uD558\uACE0 \uAC80\uC99D\uD55C \uC624\uB9AC\uC9C0\uB110 \uBAA8\uC758 \uBB38\uD56D\uC785\uB2C8\uB2E4.",
+      en: "Original exam-style item generated and key-validated for timed mock practice."
+    },
+    explanation: {
+      ko: it.explanationKo || "\uBCF8\uBB38 \uADFC\uAC70 \uAD6C\uC808\uACFC \uC815\uD655\uD788 \uC77C\uCE58\uD558\uB294 \uC120\uC9C0\uAC00 \uC815\uB2F5\uC785\uB2C8\uB2E4.",
+      en: it.explanationEn || "Match the exact evidence span in the passage."
+    }
+  }));
+  res.json({
+    ok: true,
+    lang,
+    modelUsed,
+    setId,
+    setTitle,
+    questions
   });
 });
 app.post("/api/v1/open-content/generate-prompt", async (req, res) => {

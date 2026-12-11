@@ -15,6 +15,7 @@ import {
 import type {
   ErrorFlagRecord,
   ExamTrack,
+  FSRSCard,
   GatewayConfig,
   GatewayTraceEvent,
   HermesMemoryState,
@@ -262,6 +263,15 @@ export default function App() {
 
   const appendAttempts = (newRecords: AttemptRecord[]) => {
     setAttempts((prev) => [...newRecords, ...prev]);
+  };
+
+  const handleAddWordToFsrs = (card: FSRSCard) => {
+    setMemory((prev) => {
+      if (prev.fsrsDeck.some((c) => c.word.toLowerCase() === card.word.toLowerCase())) {
+        return prev;
+      }
+      return { ...prev, fsrsDeck: [card, ...prev.fsrsDeck] };
+    });
   };
 
   const handleSaveTemplate = (
@@ -669,6 +679,7 @@ export default function App() {
               onSaveTemplate={handleSaveTemplate}
               onDeleteTemplate={handleDeleteTemplate}
               onSaveSpokenLog={handleSaveSpokenLog}
+              onAddWordToFsrs={handleAddWordToFsrs}
               onRecordAttempt={(rec) => appendAttempts([rec])}
               onResetTaskHistory={(taskId) =>
                 setAttempts((prev) => prev.filter((a) => a.taskId !== taskId))
@@ -680,6 +691,7 @@ export default function App() {
             <MockExamView
               lang={lang}
               exam={policy.exam}
+              selectedModel={selectedModel}
               attempts={attempts}
               playbackSpeed={policy.playbackSpeed}
               onCompleteMock={(recs) => appendAttempts(recs)}

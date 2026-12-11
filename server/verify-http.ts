@@ -201,7 +201,25 @@ async function runHttpIntegrationTests() {
     assert.ok(gramJson.questionItem?.choices.some((c) => c.key === gramJson.questionItem?.correctAnswer));
     console.log('  [PASS] AI Writing/Speaking prompt & Top-10 Grammar generators return valid items');
 
-    console.log('\nAll 9 BandOn HTTP Integration Tests PASSED.');
+    // 10. AI Exam-Style Mock Set Generator returns validated strict mock items
+    const mockRes = await fetch(`${base}/api/v1/open-content/generate-mock-set`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ exam: 'ielts', lang: 'ko' }),
+    });
+    assert.equal(mockRes.status, 200);
+    const mockJson = (await mockRes.json()) as {
+      ok: boolean;
+      questions?: { correctAnswer: string; choices: { key: string }[] }[];
+    };
+    assert.equal(mockJson.ok, true);
+    assert.ok((mockJson.questions?.length ?? 0) >= 1);
+    for (const mq of mockJson.questions ?? []) {
+      assert.ok(mq.choices.some((c) => c.key === mq.correctAnswer));
+    }
+    console.log('  [PASS] POST /api/v1/open-content/generate-mock-set returns key-validated mock set');
+
+    console.log('\nAll 10 BandOn HTTP Integration Tests PASSED.');
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }

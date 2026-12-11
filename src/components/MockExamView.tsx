@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Clock, ExternalLink, Play } from 'lucide-react';
+import { CheckCircle2, Clock, ExternalLink, Loader2, Play, Sparkles } from 'lucide-react';
 import type { ExamTrack, Lang } from '../types/bandon';
 import {
   isShortAnswerMatch,
@@ -11,6 +11,7 @@ import {
   getTenMockSetsForExam,
   type MockExamSetMeta,
 } from '../data/mockSets';
+import { getBandOnAiRequestHeaders } from '../engines/aiRuntimePrefs';
 import { inferErrorCause } from '../engines/personalCoachTools';
 import { pick } from '../i18n/translations';
 import { AudioPlayerBar } from './AudioPlayerBar';
@@ -24,6 +25,7 @@ import {
 interface MockExamViewProps {
   lang: Lang;
   exam: ExamTrack;
+  selectedModel?: 'qwen3:8b' | 'gpt-oss:20b';
   attempts: AttemptRecord[];
   playbackSpeed: number;
   onCompleteMock: (attempts: AttemptRecord[]) => void;
@@ -74,11 +76,17 @@ const OFFICIAL_PAST_LINKS: Record<
 export const MockExamView: React.FC<MockExamViewProps> = ({
   lang,
   exam,
+  selectedModel = 'qwen3:8b',
   attempts,
   playbackSpeed,
   onCompleteMock,
 }) => {
   const tenSets = getTenMockSetsForExam(exam);
+  const [aiMockSets, setAiMockSets] = useState<
+    { meta: MockExamSetMeta; questions: ExamQuestion[]; modelUsed: string }[]
+  >([]);
+  const [generatingMock, setGeneratingMock] = useState(false);
+  const [mockGenError, setMockGenError] = useState<string | null>(null);
   const [selectedSet, setSelectedSet] = useState<MockExamSetMeta>(tenSets[0]);
   const [mockItems, setMockItems] = useState<ExamQuestion[]>(() =>
     buildQuestionsForMockSet(exam, 1)
@@ -111,15 +119,104 @@ export const MockExamView: React.FC<MockExamViewProps> = ({
     };
   }, [phase, idx]);
 
-  const startMockSet = (setMeta: MockExamSetMeta) => {
-    const seq = buildQuestionsForMockSet(exam, setMeta.setNumber);
+  // Auto-submit mock exam strictly when official countdown hits 00:00 (real exam behavior!)
+  useEffect(() => {
+    if (phase !== 'running' || remainSec > 0) return;
+    const records: AttemptRecord[] = mockItems.map((q) => {
+      const a = answers[q.id] ?? { val: '', sec: 0 };
+      const correct =
+        q.format === 'short_answer'
+          ? isShortAnswerMatch(a.val, q)
+          : a.val.trim().toLowerCase() === q.correctAnswer.trim().toLowerCase();
+      return {
+        id: `mock_${Date.now()}_${q.id}`,
+        timestamp: new Date().toLocaleTimeString('en-GB', { hour12: false }),
+        source: 'mock',
+        exam,
+        section: q.section,
+        taskId: selectedSet.id,
+        itemId: q.id,
+        patternTag: q.patternTag,
+        patternLabel: q.patternLabel,
+        correct,
+        elapsedSec: Math.max(1, a.sec),
+        paceLimitSec: q.paceSec,
+        userAnswer: a.val,
+        correctAnswer: q.correctAnswer,
+      };
+    });
+    setReportRecords(records);
+    setPhase('report');
+    onCompleteMock(records);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, remainSec]);
+
+  const startMockSet = (setMeta: MockExamSetMeta, customQuestions?: ExamQuestion[]) => {
+    const seq = customQuestions ?? buildQuestionsForMockSet(exam, setMeta.setNumber);
     setSelectedSet(setMeta);
     setMockItems(seq);
     setIdx(0);
     setAnswers({});
-    setRemainSec(Math.max(10, seq.length * 2) * 60);
+    setRemainSec(Math.max(4, seq.length * 2) * 60);
     setItemSec(0);
     setPhase('running');
+  };
+
+  const handleGenerateAiMockSet = async () => {
+    setGeneratingMock(true);
+    setMockGenError(null);
+    try {
+      const r = await fetch('/api/v1/open-content/generate-mock-set', {
+        method: 'POST',
+        headers: getBandOnAiRequestHeaders(),
+        body: JSON.stringify({ exam, model: selectedModel, lang }),
+      });
+      if (r.ok) {
+        const j = (await r.json()) as {
+          ok: boolean;
+          setId: string;
+          setTitle: string;
+          modelUsed: string;
+          questions: ExamQuestion[];
+        };
+        if (j.ok && Array.isArray(j.questions) && j.questions.length > 0) {
+          const nextNum = aiMockSets.length + 1;
+          const meta: MockExamSetMeta = {
+            id: j.setId,
+            exam,
+            setNumber: 10 + nextNum,
+            title: {
+              ko: `AI 기출형 세트 #${nextNum} · ${j.setTitle}`,
+              en: `AI Exam-Style Set #${nextNum} · ${j.setTitle}`,
+            },
+            theme: {
+              ko: `실시간 AI 생성 (${j.modelUsed}) · 무힌트 엄격 시험 모드`,
+              en: `Live AI Generated (${j.modelUsed}) · Strict Exam Mode`,
+            },
+            difficulty: 'Standard',
+            durationMinutes: Math.max(4, j.questions.length * 2),
+            officialBreakdown: tenSets[0].officialBreakdown,
+          };
+          setAiMockSets((prev) => [{ meta, questions: j.questions, modelUsed: j.modelUsed }, ...prev]);
+          startMockSet(meta, j.questions);
+          setGeneratingMock(false);
+          return;
+        }
+      }
+      setMockGenError(
+        lang === 'ko'
+          ? 'AI 모의고사 생성이 잠시 지연되었습니다. 아래 기본 10세트를 바로 응시하거나 다시 시도해 주세요.'
+          : 'AI mock generation delayed. Start any of the 10 sets below or retry.'
+      );
+    } catch {
+      setMockGenError(
+        lang === 'ko'
+          ? '네트워크 연결을 확인 후 다시 시도해 주세요.'
+          : 'Network error. Please retry.'
+      );
+    } finally {
+      setGeneratingMock(false);
+    }
   };
 
   const getSetStats = (setId: string) => {
@@ -202,10 +299,76 @@ export const MockExamView: React.FC<MockExamViewProps> = ({
                   : '10 complete multi-section CBT simulations. Strict exam mode with zero hints and instant neural LC audio.'}
               </p>
             </div>
-            <div className="text-xs font-mono text-stone-500">
-              {pick(lang, tenSets[0].officialBreakdown)}
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="text-xs font-mono text-stone-500">
+                {pick(lang, tenSets[0].officialBreakdown)}
+              </div>
+              <button
+                type="button"
+                disabled={generatingMock}
+                onClick={() => void handleGenerateAiMockSet()}
+                className="inline-flex items-center gap-1.5 rounded bg-[#6D28D9] px-4 py-2 text-xs font-bold text-white hover:bg-[#5B21B6] disabled:opacity-50"
+              >
+                {generatingMock ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5" />
+                )}
+                {generatingMock
+                  ? lang === 'ko'
+                    ? 'AI 기출형 모의세트 생성 중...'
+                    : 'Generating AI Mock Set...'
+                  : lang === 'ko'
+                    ? '✨ AI 기출유형 새 모의고사 생성 (실전 동일 규칙)'
+                    : '✨ Generate AI Exam-Style Mock Set'}
+              </button>
             </div>
           </div>
+
+          {mockGenError && (
+            <div className="mt-3 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+              {mockGenError}
+            </div>
+          )}
+
+          {aiMockSets.length > 0 && (
+            <div className="mt-4 space-y-2">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-[#6D28D9]">
+                {lang === 'ko'
+                  ? '✨ 방금 생성된 AI 기출형 모의고사 세트 (무힌트 · 타이머 자동제출)'
+                  : '✨ Newly Generated AI Mock Sets (Strict Timed CBT)'}
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {aiMockSets.map((entry) => (
+                  <div
+                    key={entry.meta.id}
+                    className="flex flex-col justify-between rounded-md border border-purple-300 bg-purple-50/50 p-4"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between text-[10px] font-bold">
+                        <span className="font-mono text-[#6D28D9]">AI MOCK</span>
+                        <span className="rounded bg-white px-1.5 py-0.5 font-mono text-stone-600">
+                          {entry.questions.length}Q · {entry.modelUsed}
+                        </span>
+                      </div>
+                      <h3 className="mt-1.5 font-serif text-sm font-bold text-stone-900">
+                        {pick(lang, entry.meta.title)}
+                      </h3>
+                      <p className="mt-1 text-[11px] text-stone-600">{pick(lang, entry.meta.theme)}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => startMockSet(entry.meta, entry.questions)}
+                      className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded bg-[#6D28D9] py-2 text-xs font-bold text-white hover:bg-[#5B21B6]"
+                    >
+                      <Play className="h-3.5 w-3.5" />
+                      {lang === 'ko' ? '실전 모드로 다시 응시' : 'Retake Strict Timed Mock'}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* 10 Mock Exam Set Cards */}
           <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
