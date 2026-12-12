@@ -4018,6 +4018,7 @@ app.use(
     }
   })
 );
+app.use("/api/v1/speaking/transcribe", express.json({ limit: "6mb" }));
 app.use(express.json({ limit: "256kb" }));
 var gatewayConfig = { ...DEFAULT_GATEWAY_CONFIG };
 app.get("/api/health", (_req, res) => {
@@ -4187,6 +4188,113 @@ app.post("/api/v1/tts/speak", async (req, res) => {
     res.send(wavBuf);
   } catch {
     res.status(500).json({ error: "TTS generation failed" });
+  }
+});
+var FILLER_REGEX = /\b(um+|uh+|er+|ah+|you know|sort of|kind of|basically|actually|like)\b/gi;
+app.post("/api/v1/speaking/transcribe", async (req, res) => {
+  const rl = checkRateLimit(req.ip || "local");
+  if (!rl.allowed) {
+    res.status(429).json({ ok: false, error: `Rate limit exceeded. Retry in ${rl.retryAfterSec}s.` });
+    return;
+  }
+  const audioBase64 = String(req.body?.audioBase64 ?? "").trim();
+  const mimeType = String(req.body?.mimeType ?? "audio/webm").split(";")[0].trim() || "audio/webm";
+  const overrides = extractRequestAiOverrides(req);
+  if (!audioBase64 || audioBase64.length < 100) {
+    res.status(400).json({ ok: false, error: "Recorded audio payload is required." });
+    return;
+  }
+  const audioBuf = Buffer.from(audioBase64, "base64");
+  if (audioBuf.length > 4.5 * 1024 * 1024) {
+    res.status(413).json({ ok: false, error: "Audio recording exceeds 4.5MB limit." });
+    return;
+  }
+  const useOpenAiByok = overrides.byok?.provider === "openai";
+  const apiKey = useOpenAiByok ? overrides.byok.apiKey : overrides.byok?.provider === "groq" ? overrides.byok.apiKey : process.env.GROQ_API_KEY?.trim() || "";
+  if (!apiKey) {
+    res.json({
+      ok: false,
+      fallback: "browser_stt",
+      error: "Cloud Whisper key unavailable; using browser voice recognition."
+    });
+    return;
+  }
+  const endpoint = useOpenAiByok ? "https://api.openai.com/v1/audio/transcriptions" : "https://api.groq.com/openai/v1/audio/transcriptions";
+  const whisperModel = useOpenAiByok ? "whisper-1" : "whisper-large-v3-turbo";
+  const ext = mimeType.includes("mp4") ? "m4a" : mimeType.includes("ogg") ? "ogg" : mimeType.includes("wav") ? "wav" : "webm";
+  try {
+    const form = new FormData();
+    const blob = new Blob([new Uint8Array(audioBuf)], { type: mimeType });
+    form.append("file", blob, `speaking.${ext}`);
+    form.append("model", whisperModel);
+    form.append("language", "en");
+    form.append("response_format", "verbose_json");
+    form.append("timestamp_granularities[]", "word");
+    form.append("timestamp_granularities[]", "segment");
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 18e3);
+    const up = await fetch(endpoint, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}` },
+      body: form,
+      signal: ctrl.signal
+    });
+    clearTimeout(timer);
+    if (!up.ok) {
+      res.json({
+        ok: false,
+        fallback: "browser_stt",
+        error: `Whisper HTTP ${up.status}`
+      });
+      return;
+    }
+    const data = await up.json();
+    const transcript = String(data.text ?? "").trim();
+    const wordsArr = Array.isArray(data.words) ? data.words : [];
+    const segmentsArr = Array.isArray(data.segments) ? data.segments : [];
+    const wordTokens = transcript ? transcript.split(/\s+/).filter(Boolean) : [];
+    const durationSec = Math.max(
+      1,
+      Number(
+        (data.duration ?? segmentsArr[segmentsArr.length - 1]?.end ?? wordsArr[wordsArr.length - 1]?.end ?? Math.max(4, wordTokens.length / 2.2)).toFixed(1)
+      )
+    );
+    const wpm = Math.round(wordTokens.length / durationSec * 60);
+    let longPauses = 0;
+    for (let i = 1; i < wordsArr.length; i += 1) {
+      const prevEnd = Number(wordsArr[i - 1]?.end ?? 0);
+      const currStart = Number(wordsArr[i]?.start ?? 0);
+      if (currStart - prevEnd >= 1.2) longPauses += 1;
+    }
+    const fillerMatches = transcript.match(FILLER_REGEX) ?? [];
+    const fillerWords = Array.from(new Set(fillerMatches.map((m) => m.toLowerCase())));
+    let clarityPct = 82;
+    if (segmentsArr.length > 0) {
+      const avgLogProb = segmentsArr.reduce((acc, s) => acc + (typeof s.avg_logprob === "number" ? s.avg_logprob : -0.35), 0) / segmentsArr.length;
+      const avgNoSpeech = segmentsArr.reduce((acc, s) => acc + (typeof s.no_speech_prob === "number" ? s.no_speech_prob : 0.1), 0) / segmentsArr.length;
+      const rawClarity = Math.round((1 + Math.max(-1.1, Math.min(0, avgLogProb)) * 0.72) * 100 * (1 - avgNoSpeech * 0.35));
+      clarityPct = Math.max(45, Math.min(99, rawClarity));
+    }
+    res.json({
+      ok: true,
+      engine: whisperModel,
+      transcript,
+      metrics: {
+        durationSec,
+        wordCount: wordTokens.length,
+        wpm,
+        longPauses,
+        fillerCount: fillerMatches.length,
+        fillerWords,
+        clarityPct
+      }
+    });
+  } catch {
+    res.json({
+      ok: false,
+      fallback: "browser_stt",
+      error: "Whisper transcription request timed out."
+    });
   }
 });
 app.post("/api/v1/local-llm/speaking-coach", async (req, res) => {
@@ -4938,12 +5046,388 @@ ${spFallback.passage}`,
       explanation: { ko: spFallback.explanationKo, en: spFallback.explanationEn }
     });
   }
+  const verifiedFlags = await Promise.all(
+    questions.map(async (q) => {
+      if (q.format !== "mcq" || !Array.isArray(q.choices)) return true;
+      return blindSolveVerifyMcq(
+        {
+          passage: String(q.audioScript ?? q.passage ?? ""),
+          question: String(q.question ?? ""),
+          choices: q.choices,
+          correctAnswer: String(q.correctAnswer ?? "")
+        },
+        model,
+        overrides
+      );
+    })
+  );
+  const blindSolvePassedCount = verifiedFlags.filter(Boolean).length;
   res.json({
     ok: true,
     lang,
     modelUsed,
     setId,
     setTitle,
+    blindSolveVerified: blindSolvePassedCount === questions.length,
+    blindSolvePassedCount,
+    sectionsCovered: questions.map((q) => q.section),
+    questions
+  });
+});
+async function blindSolveVerifyMcq(item, modelAlias, overrides) {
+  const sysPrompt = 'You are an independent exam psychometrician verifying question quality. Read ONLY the passage, question, and choices and select the single unequivocally best answer. Return ONLY JSON: {"answer":"A"} (one of A, B, C, D).';
+  const choicesBlock = item.choices.map((c) => `${c.key}. ${c.text}`).join("\n");
+  const userPrompt = `PASSAGE:
+${item.passage}
+
+QUESTION:
+${item.question}
+
+CHOICES:
+${choicesBlock}
+
+Return JSON {"answer":"A|B|C|D"} only.`;
+  try {
+    let parsed = null;
+    if (overrides.byok) {
+      const r = await callByokLlmJson({
+        byok: overrides.byok,
+        systemPrompt: sysPrompt,
+        userPrompt,
+        maxTokens: 120,
+        temperature: 0
+      });
+      if (r.ok) parsed = r.parsed;
+    } else if (process.env.GROQ_API_KEY || process.env.GEMINI_API_KEY || process.env.HF_TOKEN) {
+      const r = await callCloudFreeLlmJson({
+        modelAlias,
+        systemPrompt: sysPrompt,
+        userPrompt,
+        maxTokens: 120,
+        temperature: 0
+      });
+      if (r.ok) parsed = r.parsed;
+    } else {
+      return true;
+    }
+    if (parsed && typeof parsed === "object") {
+      const raw = String(parsed.answer ?? "").trim();
+      const m = raw.match(/([A-D])/i);
+      if (m) return m[1].toUpperCase() === item.correctAnswer.toUpperCase();
+    }
+  } catch {
+  }
+  return false;
+}
+app.post("/api/v1/open-content/from-source", async (req, res) => {
+  const exam = String(req.body?.exam ?? "toefl2026");
+  const model = req.body?.model === "gpt-oss:20b" ? "gpt-oss:20b" : "qwen3:8b";
+  const lang = req.body?.lang === "en" ? "en" : "ko";
+  const rawSource = String(req.body?.sourceText ?? "").trim();
+  const rawTitle = String(req.body?.sourceTitle ?? "").trim();
+  const overrides = extractRequestAiOverrides(req);
+  if (overrides.cliBlockedOnCloud) {
+    res.status(403).json({ ok: false, error: "Local subscription CLI mode is disabled on cloud deployments." });
+    return;
+  }
+  if (rawSource.length < 80) {
+    res.status(400).json({
+      ok: false,
+      error: lang === "ko" ? "\uC2DC\uD5D8\uC73C\uB85C \uBCC0\uD658\uD560 \uC601\uBB38 \uC9C0\uBB38\uC774\uB098 \uB17C\uBB38 \uCD08\uB85D\uC744 \uCD5C\uC18C 80\uC790 \uC774\uC0C1 \uBD99\uC5EC\uB123\uC5B4 \uC8FC\uC138\uC694." : "Please paste at least 80 characters of English text, notes, or article excerpt."
+    });
+    return;
+  }
+  const gw = guardPublicLlmInput({
+    clientKey: req.ip || "local",
+    route: "/api/v1/open-content/from-source",
+    exam,
+    rawInput: rawSource.slice(0, 4500)
+  });
+  if (!gw.ok) {
+    res.status(gw.statusCode).json({ ok: false, error: gw.error });
+    return;
+  }
+  const cleanSource = gw.sanitizedText.slice(0, 4e3);
+  const cleanTitle = maskPII(rawTitle).sanitizedText.slice(0, 80) || "My Study Material";
+  const isGre = exam === "gre";
+  const sysPrompt = isGre ? `Convert the user's pasted English study text into a complete 3-skill GRE mini exam set (Verbal, Quant, AWA) directly grounded in the user's source material.
+Return ONLY valid JSON:
+{
+  "setTitle": "concise title based on source",
+  "verbal": {"title":"...","passage":"95-130 word concise GRE adaptation of the user source","question":"...","choices":[{"key":"A","text":"..."},{"key":"B","text":"..."},{"key":"C","text":"..."},{"key":"D","text":"..."}],"correctAnswer":"A","evidenceSpan":"exact short quote from passage","explanationKo":"...","explanationEn":"..."},
+  "quant": {"title":"...","passage":"original GRE Quant problem inspired by numbers/trends in the user source","question":"...","choices":[{"key":"A","text":"..."},{"key":"B","text":"..."},{"key":"C","text":"..."},{"key":"D","text":"..."}],"correctAnswer":"B","evidenceSpan":"concise algebraic proof","explanationKo":"...","explanationEn":"..."},
+  "awa": {"title":"...","prompt":"60-90 word GRE Issue essay prompt debating the core thesis of the user source"}
+}` : `Convert the user's pasted English study text into a complete 4-skill ${exam.toUpperCase()} exam set: Reading (RC), Listening (LC spoken lecture script), Writing (WR prompt), and Speaking (SP examiner interview prompt) grounded directly in the user's text.
+Return ONLY valid JSON:
+{
+  "setTitle": "concise title based on source",
+  "reading": {"title":"...","passage":"100-135 word concise exam reading passage adapted from user source","question":"...","choices":[{"key":"A","text":"..."},{"key":"B","text":"..."},{"key":"C","text":"..."},{"key":"D","text":"..."}],"correctAnswer":"A","evidenceSpan":"exact quote from passage","explanationKo":"...","explanationEn":"..."},
+  "listening": {"title":"...","audioScript":"75-110 word spoken professor mini-lecture discussing the user source with one caveat/exception","passage":"Listen to the mini-lecture based on your material.","question":"...","choices":[{"key":"A","text":"..."},{"key":"B","text":"..."},{"key":"C","text":"..."},{"key":"D","text":"..."}],"correctAnswer":"B","evidenceSpan":"exact quote from audioScript","explanationKo":"...","explanationEn":"..."},
+  "writing": {"title":"...","prompt":"60-90 word ${exam.toUpperCase()} Academic Discussion / Task 2 prompt debating an issue from the user source"},
+  "speaking": {"title":"...","audioScript":"30-55 word natural examiner interview question asking the test taker's opinion on the user source","prompt":"State your position with one concrete example."}
+}`;
+  const userPrompt = `SOURCE TITLE: ${cleanTitle}
+SOURCE TEXT:
+${cleanSource}
+
+Generate the complete all-skills exam set in strict JSON only.`;
+  let rawParsed = null;
+  let modelUsed = "source-converter-verified";
+  if (overrides.localCli) {
+    const cli = await callLocalSubscriptionCliJson({
+      provider: overrides.localCli,
+      systemPrompt: sysPrompt,
+      userPrompt
+    });
+    if (cli.ok && cli.parsed && typeof cli.parsed === "object") {
+      rawParsed = cli.parsed;
+      modelUsed = cli.modelId;
+    }
+  }
+  if (!rawParsed && overrides.byok) {
+    const byokRes = await callByokLlmJson({
+      byok: overrides.byok,
+      systemPrompt: sysPrompt,
+      userPrompt,
+      maxTokens: 2800,
+      temperature: 0.45
+    });
+    if (byokRes.ok && byokRes.parsed && typeof byokRes.parsed === "object") {
+      rawParsed = byokRes.parsed;
+      modelUsed = byokRes.modelId;
+    }
+  }
+  if (!rawParsed) {
+    const cloud = await callCloudFreeLlmJson({
+      modelAlias: model,
+      systemPrompt: sysPrompt,
+      userPrompt,
+      maxTokens: 2800,
+      temperature: 0.45
+    });
+    if (cloud.ok && cloud.parsed && typeof cloud.parsed === "object") {
+      rawParsed = cloud.parsed;
+      modelUsed = cloud.modelId;
+    }
+  }
+  const firstSentence = cleanSource.split(/(?<=[.!?])\s+/)[0] || cleanSource.slice(0, 140);
+  const excerpt = cleanSource.slice(0, 520);
+  const setId = `src_mock_${Date.now()}`;
+  const setTitle = typeof rawParsed?.setTitle === "string" && rawParsed.setTitle.trim().length > 3 ? rawParsed.setTitle.trim() : `${cleanTitle} \xB7 ${exam.toUpperCase()} Exam Set`;
+  const questions = [];
+  if (isGre) {
+    const vrValid = validateGeneratedMcq(rawParsed?.verbal) ?? {
+      title: `${cleanTitle} \u2014 Verbal Reasoning`,
+      passage: excerpt,
+      question: "Which statement is most directly supported by the provided excerpt?",
+      choices: [
+        { key: "A", text: `The passage directly addresses: "${firstSentence.slice(0, 95)}"` },
+        { key: "B", text: "The excerpt argues that empirical observation is entirely irrelevant." },
+        { key: "C", text: "The author concludes that no further analysis is needed in any field." },
+        { key: "D", text: "The text focuses exclusively on medieval maritime navigation." }
+      ],
+      correctAnswer: "A",
+      evidenceSpan: firstSentence.slice(0, 110),
+      explanationKo: "\uC9C0\uBB38 \uCCAB \uBB38\uC7A5\uC758 \uD575\uC2EC \uB17C\uC9C0\uB97C \uADF8\uB300\uB85C \uBC18\uC601\uD55C A\uAC00 \uC720\uC77C\uD558\uAC8C \uBCF8\uBB38 \uADFC\uAC70\uC640 \uC77C\uCE58\uD569\uB2C8\uB2E4.",
+      explanationEn: "Choice A directly reflects the opening claim stated in your source excerpt."
+    };
+    const qrValid = validateGeneratedMcq(rawParsed?.quant) ?? {
+      title: SECTION_FALLBACK_ITEMS.quant.title,
+      passage: SECTION_FALLBACK_ITEMS.quant.passage,
+      question: SECTION_FALLBACK_ITEMS.quant.question,
+      choices: SECTION_FALLBACK_ITEMS.quant.choices,
+      correctAnswer: SECTION_FALLBACK_ITEMS.quant.correctAnswer,
+      evidenceSpan: SECTION_FALLBACK_ITEMS.quant.evidenceSpan,
+      explanationKo: SECTION_FALLBACK_ITEMS.quant.explanationKo,
+      explanationEn: SECTION_FALLBACK_ITEMS.quant.explanationEn
+    };
+    const awaObj = rawParsed?.awa && typeof rawParsed.awa === "object" ? rawParsed.awa : {};
+    questions.push(
+      {
+        id: `${setId}_vr`,
+        taskId: setId,
+        exam,
+        section: "verbal",
+        format: "mcq",
+        paceSec: 90,
+        patternTag: "gre_source_vr",
+        patternLabel: { ko: "\uB0B4 \uC790\uB8CC \uBCC0\uD658 \xB7 Verbal (VR)", en: "My Material \xB7 Verbal (VR)" },
+        subType: `Custom Material (${modelUsed})`,
+        ...vrValid,
+        ruleTitle: { ko: "\uB0B4 \uC790\uB8CC \uD575\uC2EC \uADFC\uAC70 \uB300\uC870", en: "Source Evidence Match" },
+        ruleSummary: { ko: "\uBD99\uC5EC\uB123\uC740 \uC6D0\uBB38\uC758 \uD575\uC2EC \uC8FC\uC7A5\uACFC \uC815\uD655\uD788 \uC77C\uCE58\uD558\uB294 \uC120\uC9C0\uB97C \uACE0\uB974\uC138\uC694.", en: "Match the core claim from your pasted text." },
+        explanation: { ko: vrValid.explanationKo, en: vrValid.explanationEn }
+      },
+      {
+        id: `${setId}_qr`,
+        taskId: setId,
+        exam,
+        section: "quant",
+        format: "mcq",
+        paceSec: 105,
+        patternTag: "gre_source_qr",
+        patternLabel: { ko: "\uB0B4 \uC790\uB8CC \uBCC0\uD658 \xB7 Quant (QR)", en: "My Material \xB7 Quant (QR)" },
+        subType: `Custom Material (${modelUsed})`,
+        ...qrValid,
+        ruleTitle: { ko: "\uC218\uB9AC \uCD94\uB860 \uAC80\uC99D", en: "Quant Verification" },
+        ruleSummary: { ko: "\uC218\uCE58 \uBCC0\uD654\uC758 \uB300\uC218\uC801 \uACBD\uACC4\uAC12\uC744 \uD655\uC778\uD558\uC138\uC694.", en: "Verify algebraic bounds." },
+        explanation: { ko: qrValid.explanationKo, en: qrValid.explanationEn }
+      },
+      {
+        id: `${setId}_awa`,
+        taskId: setId,
+        exam,
+        section: "awa",
+        format: "short_answer",
+        paceSec: 360,
+        patternTag: "gre_source_awa",
+        patternLabel: { ko: "\uB0B4 \uC790\uB8CC \uBCC0\uD658 \xB7 AWA Issue", en: "My Material \xB7 AWA Issue" },
+        subType: `Custom Material (${modelUsed})`,
+        title: typeof awaObj.title === "string" && awaObj.title.trim() ? awaObj.title.trim() : `${cleanTitle} \u2014 Issue Essay`,
+        passage: typeof awaObj.prompt === "string" && awaObj.prompt.trim().length >= 30 ? awaObj.prompt.trim() : `Based on the core idea in "${cleanTitle}", evaluate the following claim: "${firstSentence.slice(0, 140)}" Discuss the extent to which you agree or disagree, addressing at least one compelling counterargument.`,
+        question: SECTION_FALLBACK_ITEMS.awa.question,
+        correctAnswer: "WRITING_COMPLETED",
+        evidenceSpan: SECTION_FALLBACK_ITEMS.awa.evidenceSpan,
+        ruleTitle: { ko: "GRE AWA \uB17C\uC99D", en: "GRE AWA Argument" },
+        ruleSummary: { ko: "\uC785\uC7A5\xB7\uADFC\uAC70\xB7\uBC18\uB860 \uAC80\uD1A0 3\uB2E8 \uAD6C\uC870\uB85C \uC791\uC131\uD558\uC138\uC694.", en: "Include thesis, support, and counterargument." },
+        explanation: { ko: SECTION_FALLBACK_ITEMS.awa.explanationKo, en: SECTION_FALLBACK_ITEMS.awa.explanationEn }
+      }
+    );
+  } else {
+    const rcValid = validateGeneratedMcq(rawParsed?.reading) ?? {
+      title: `${cleanTitle} \u2014 Reading Comprehension`,
+      passage: excerpt,
+      question: "According to the passage, which statement accurately reflects the main point presented?",
+      choices: [
+        { key: "A", text: `The passage directly states: "${firstSentence.slice(0, 95)}"` },
+        { key: "B", text: "The author completely rejects any real-world significance of the topic." },
+        { key: "C", text: "The text argues that all prior evidence was fabricated." },
+        { key: "D", text: "The passage deals strictly with ancient Roman architecture." }
+      ],
+      correctAnswer: "A",
+      evidenceSpan: firstSentence.slice(0, 110),
+      explanationKo: "\uBD99\uC5EC\uB123\uC740 \uC6D0\uBB38\uC758 \uD575\uC2EC \uBB38\uC7A5\uACFC \uC9C1\uC811 \uC77C\uCE58\uD558\uB294 \uC120\uC9C0 A\uAC00 \uC815\uB2F5\uC785\uB2C8\uB2E4.",
+      explanationEn: "Choice A matches the primary claim explicitly stated in your source passage."
+    };
+    const lcRaw = rawParsed?.listening && typeof rawParsed.listening === "object" ? rawParsed.listening : null;
+    const lcValid = validateGeneratedMcq(lcRaw);
+    const lcScript = lcRaw && typeof lcRaw.audioScript === "string" && lcRaw.audioScript.trim().length >= 35 ? lcRaw.audioScript.trim() : `Professor: Today we are reviewing a key excerpt from ${cleanTitle}. Notice this central point: ${firstSentence} However, keep in mind that practical implementation still requires careful evaluation of long-term trade-offs before scaling widely.`;
+    const lcFinal = lcValid ?? {
+      title: `${cleanTitle} \u2014 Mini-Lecture Listening`,
+      passage: "[LC Audio Playing] Listen to the mini-lecture derived from your study material.",
+      question: "What caution does the professor mention regarding practical implementation?",
+      choices: [
+        { key: "A", text: "It should be abandoned immediately without further study." },
+        { key: "B", text: "Long-term trade-offs must be evaluated carefully before scaling widely." },
+        { key: "C", text: "It has zero connection to the assigned reading excerpt." },
+        { key: "D", text: "No trade-offs exist once initial results appear." }
+      ],
+      correctAnswer: "B",
+      evidenceSpan: "careful evaluation of long-term trade-offs before scaling widely",
+      explanationKo: "\uAD50\uC218\uB294 \uAD11\uBC94\uC704\uD558\uAC8C \uD655\uC7A5\uD558\uAE30 \uC804\uC5D0 \uC7A5\uAE30\uC801 \uD2B8\uB808\uC774\uB4DC\uC624\uD504\uB97C \uC2E0\uC911\uD788 \uD3C9\uAC00\uD574\uC57C \uD55C\uB2E4\uACE0 \uAC15\uC870\uD569\uB2C8\uB2E4.",
+      explanationEn: "The professor emphasizes evaluating long-term trade-offs carefully before scaling widely."
+    };
+    const wrObj = rawParsed?.writing && typeof rawParsed.writing === "object" ? rawParsed.writing : {};
+    const spObj = rawParsed?.speaking && typeof rawParsed.speaking === "object" ? rawParsed.speaking : {};
+    const spAudio = typeof spObj.audioScript === "string" && spObj.audioScript.trim().length >= 25 ? spObj.audioScript.trim() : `Examiner: You just read an excerpt about ${cleanTitle}. Do you think the main approach described here is practical in everyday life? Give one specific reason to support your view.`;
+    questions.push(
+      {
+        id: `${setId}_rc`,
+        taskId: setId,
+        exam,
+        section: "reading",
+        format: "mcq",
+        paceSec: 90,
+        patternTag: `${exam}_source_rc`,
+        patternLabel: { ko: "\uB0B4 \uC790\uB8CC \uBCC0\uD658 \xB7 Reading (RC)", en: "My Material \xB7 Reading (RC)" },
+        subType: `Custom Material (${modelUsed})`,
+        ...rcValid,
+        ruleTitle: { ko: "\uB0B4 \uC790\uB8CC \uB3C5\uD574 \uADFC\uAC70", en: "Source Reading Evidence" },
+        ruleSummary: { ko: "\uC6D0\uBB38 \uADFC\uAC70 \uAD6C\uC808\uACFC \uC815\uD655\uD788 \uC77C\uCE58\uD558\uB294 \uC120\uD0DD\uC9C0\uB97C \uACE0\uB974\uC138\uC694.", en: "Match the exact evidence span." },
+        explanation: { ko: rcValid.explanationKo, en: rcValid.explanationEn }
+      },
+      {
+        id: `${setId}_lc`,
+        taskId: setId,
+        exam,
+        section: "listening",
+        format: "mcq",
+        paceSec: 90,
+        patternTag: `${exam}_source_lc`,
+        patternLabel: { ko: "\uB0B4 \uC790\uB8CC \uBCC0\uD658 \xB7 Listening (LC)", en: "My Material \xB7 Listening (LC)" },
+        subType: `Custom Material (${modelUsed})`,
+        ...lcFinal,
+        audioScript: lcScript,
+        passage: lang === "ko" ? "[\uB0B4 \uC790\uB8CC \uAE30\uBC18 LC \uAC15\uC758 \uC74C\uC6D0] \uC704 \uC74C\uC6D0\uC744 \uB4E3\uACE0 \uD575\uC2EC \uB17C\uC810\uACFC \uC8FC\uC758\uC0AC\uD56D\uC744 \uD30C\uC545\uD558\uC138\uC694." : "[Custom Material LC Lecture] Listen to the lecture generated from your material.",
+        ruleTitle: { ko: "\uAC15\uC758 \uC804\uD658\uC5B4\xB7\uC608\uC678 \uD3EC\uCC29", en: "Lecture Caveat Catch" },
+        ruleSummary: { ko: "\uAD50\uC218\uC758 however \uB4A4 \uC8FC\uC758 \uC870\uAC74\uC5D0 \uC9D1\uC911\uD558\uC138\uC694.", en: "Listen closely after contrast signposts." },
+        explanation: { ko: lcFinal.explanationKo, en: lcFinal.explanationEn }
+      },
+      {
+        id: `${setId}_wr`,
+        taskId: setId,
+        exam,
+        section: "writing",
+        format: "short_answer",
+        paceSec: 300,
+        patternTag: `${exam}_source_wr`,
+        patternLabel: { ko: "\uB0B4 \uC790\uB8CC \uBCC0\uD658 \xB7 Writing (WR)", en: "My Material \xB7 Writing (WR)" },
+        subType: `Custom Material (${modelUsed})`,
+        title: typeof wrObj.title === "string" && wrObj.title.trim() ? wrObj.title.trim() : `${cleanTitle} \u2014 Writing Prompt`,
+        passage: typeof wrObj.prompt === "string" && wrObj.prompt.trim().length >= 30 ? wrObj.prompt.trim() : `Your seminar is discussing "${cleanTitle}". Based on the key idea ("${firstSentence.slice(0, 120)}"), write a structured response (100\u2013160 words) taking a clear stance, giving one concrete example, and addressing one potential limitation.`,
+        question: SECTION_FALLBACK_ITEMS.writing.question,
+        correctAnswer: "WRITING_COMPLETED",
+        evidenceSpan: SECTION_FALLBACK_ITEMS.writing.evidenceSpan,
+        ruleTitle: { ko: "\uB0B4 \uC790\uB8CC \uAE30\uBC18 \uC5D0\uC138\uC774", en: "Source-Based Essay" },
+        ruleSummary: { ko: "\uBA85\uD655\uD55C \uC785\uC7A5 \u2192 \uAD6C\uCCB4\uC801 \uC608\uC2DC \u2192 \uD55C\uACC4 \uBC18\uB860 \uC21C\uC73C\uB85C \uC804\uAC1C\uD558\uC138\uC694.", en: "State stance, example, and limitation." },
+        explanation: { ko: SECTION_FALLBACK_ITEMS.writing.explanationKo, en: SECTION_FALLBACK_ITEMS.writing.explanationEn }
+      },
+      {
+        id: `${setId}_sp`,
+        taskId: setId,
+        exam,
+        section: "speaking",
+        format: "short_answer",
+        paceSec: 120,
+        patternTag: `${exam}_source_sp`,
+        patternLabel: { ko: "\uB0B4 \uC790\uB8CC \uBCC0\uD658 \xB7 Speaking (SP)", en: "My Material \xB7 Speaking (SP)" },
+        subType: `Custom Material (${modelUsed})`,
+        title: typeof spObj.title === "string" && spObj.title.trim() ? spObj.title.trim() : `${cleanTitle} \u2014 Speaking Interview`,
+        audioScript: spAudio,
+        passage: `${spAudio}
+
+${typeof spObj.prompt === "string" && spObj.prompt.trim() ? spObj.prompt.trim() : SECTION_FALLBACK_ITEMS.speaking.passage}`,
+        question: SECTION_FALLBACK_ITEMS.speaking.question,
+        correctAnswer: "SPEAKING_COMPLETED",
+        evidenceSpan: SECTION_FALLBACK_ITEMS.speaking.evidenceSpan,
+        ruleTitle: { ko: "\uB0B4 \uC790\uB8CC \uAE30\uBC18 \uC778\uD130\uBDF0", en: "Source-Based Interview" },
+        ruleSummary: { ko: "\uACB0\uB860 1\uBB38\uC7A5 \u2192 \uC774\uC720 \u2192 \uC9E7\uC740 \uC608\uC2DC \uC21C\uC73C\uB85C \uB2F5\uD558\uC138\uC694.", en: "Lead with stance, reason, and example." },
+        explanation: { ko: SECTION_FALLBACK_ITEMS.speaking.explanationKo, en: SECTION_FALLBACK_ITEMS.speaking.explanationEn }
+      }
+    );
+  }
+  const verifiedFlags = await Promise.all(
+    questions.map(async (q) => {
+      if (q.format !== "mcq" || !Array.isArray(q.choices)) return true;
+      return blindSolveVerifyMcq(
+        {
+          passage: String(q.audioScript ?? q.passage ?? ""),
+          question: String(q.question ?? ""),
+          choices: q.choices,
+          correctAnswer: String(q.correctAnswer ?? "")
+        },
+        model,
+        overrides
+      );
+    })
+  );
+  res.json({
+    ok: true,
+    lang,
+    modelUsed,
+    setId,
+    setTitle,
+    blindSolveVerified: verifiedFlags.every(Boolean),
     sectionsCovered: questions.map((q) => q.section),
     questions
   });

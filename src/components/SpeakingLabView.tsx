@@ -197,6 +197,17 @@ export const SpeakingLabView: React.FC<SpeakingLabViewProps> = ({
   const [interimText, setInterimText] = useState('');
   const [showManualEdit, setShowManualEdit] = useState(false);
   const [recordedAudioUrl, setRecordedAudioUrl] = useState<string | null>(null);
+  const [whisperBusy, setWhisperBusy] = useState(false);
+  const [whisperMetrics, setWhisperMetrics] = useState<{
+    engine: string;
+    durationSec: number;
+    wordCount: number;
+    wpm: number;
+    longPauses: number;
+    fillerCount: number;
+    fillerWords: string[];
+    clarityPct: number;
+  } | null>(null);
 
   const [vadMetrics, setVadMetrics] = useState<SpeakingFluencyMetrics | null>(null);
   const [aiFeedback, setAiFeedback] = useState<LiveSpeakingFeedback | null>(null);
@@ -275,6 +286,8 @@ export const SpeakingLabView: React.FC<SpeakingLabViewProps> = ({
     setTranscript('');
     setInterimText('');
     setRecordedAudioUrl(null);
+    setWhisperMetrics(null);
+    setWhisperBusy(false);
     setVadMetrics(null);
     setAiFeedback(null);
     setMicNotice(null);
@@ -295,6 +308,74 @@ export const SpeakingLabView: React.FC<SpeakingLabViewProps> = ({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentPrompt]);
+
+  const transcribeRecordedBlob = async (blob: Blob) => {
+    if (blob.size < 400) return;
+    setWhisperBusy(true);
+    try {
+      const base64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          const s = String(reader.result ?? '');
+          const comma = s.indexOf(',');
+          resolve(comma >= 0 ? s.slice(comma + 1) : s);
+        };
+        reader.onerror = () => reject(new Error('read failed'));
+        reader.readAsDataURL(blob);
+      });
+      const r = await fetch('/api/v1/speaking/transcribe', {
+        method: 'POST',
+        headers: getBandOnAiRequestHeaders(),
+        body: JSON.stringify({
+          audioBase64: base64,
+          mimeType: blob.type || 'audio/webm',
+          exam: policy.exam,
+          lang,
+        }),
+      });
+      if (r.ok) {
+        const j = (await r.json()) as {
+          ok: boolean;
+          engine?: string;
+          transcript?: string;
+          metrics?: {
+            durationSec: number;
+            wordCount: number;
+            wpm: number;
+            longPauses: number;
+            fillerCount: number;
+            fillerWords: string[];
+            clarityPct: number;
+          };
+        };
+        if (j.ok && j.transcript && j.transcript.trim().length >= 3) {
+          const cleanWhisper = j.transcript.trim();
+          setTranscript(cleanWhisper);
+          setInterimText('');
+          if (j.metrics) {
+            setWhisperMetrics({ engine: j.engine || 'whisper-large-v3-turbo', ...j.metrics });
+            void runSpeakingEvaluation(
+              cleanWhisper,
+              Math.max(5, j.metrics.durationSec),
+              Math.max(4, j.metrics.durationSec),
+              j.metrics.longPauses
+            );
+          } else {
+            void runSpeakingEvaluation(
+              cleanWhisper,
+              Math.max(10, elapsedSec || currentPrompt.speakSec - remainSec),
+              Math.max(8, speakingSec || 12),
+              longPauses
+            );
+          }
+        }
+      }
+    } catch {
+      // Browser STT transcript remains intact as fallback
+    } finally {
+      setWhisperBusy(false);
+    }
+  };
 
   const beginLiveMicAndStt = async () => {
     setMicNotice(null);
@@ -348,8 +429,10 @@ export const SpeakingLabView: React.FC<SpeakingLabViewProps> = ({
         };
         mr.onstop = () => {
           if (chunksRef.current.length > 0) {
-            const blob = new Blob(chunksRef.current, { type: 'audio/webm' });
+            const mime = mr.mimeType || 'audio/webm';
+            const blob = new Blob(chunksRef.current, { type: mime });
             setRecordedAudioUrl(URL.createObjectURL(blob));
+            void transcribeRecordedBlob(blob);
           }
         };
         mr.start();
@@ -457,6 +540,8 @@ export const SpeakingLabView: React.FC<SpeakingLabViewProps> = ({
     setTranscript('');
     setInterimText('');
     setRecordedAudioUrl(null);
+    setWhisperMetrics(null);
+    setWhisperBusy(false);
     setVadMetrics(null);
     setAiFeedback(null);
     if (currentPrompt.prepSec > 0) {
@@ -643,7 +728,7 @@ export const SpeakingLabView: React.FC<SpeakingLabViewProps> = ({
           <div className="flex items-center gap-3 text-xs">
             <span className="font-bold">{currentPrompt.tag}</span>
             <span className="rounded bg-white/15 px-2 py-0.5 font-mono text-[11px]">
-              Auto Timer · Live Voice STT · {selectedModel}
+              Auto Timer · Whisper Acoustic STT
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -879,13 +964,89 @@ export const SpeakingLabView: React.FC<SpeakingLabViewProps> = ({
                   </div>
                 )}
 
-                {/* Playback of your actual recorded voice! */}
+                {/* Playback of your actual recorded voice + Whisper Acoustic Delivery Metrics! */}
                 {recordedAudioUrl && (
-                  <div className="mt-3 border-t border-stone-200 pt-2.5">
-                    <div className="mb-1 text-[11px] font-semibold text-stone-600">
-                      {lang === 'ko' ? '방금 녹음한 내 실제 목소리 듣기:' : 'Play Back Your Recorded Voice:'}
+                  <div className="mt-3 space-y-2.5 border-t border-stone-200 pt-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <span className="font-semibold text-stone-700">
+                        {lang === 'ko' ? '방금 녹음한 내 실제 목소리 듣기' : 'Play Back Your Recorded Voice'}
+                      </span>
+                      {whisperBusy && (
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-[#1B365D]">
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                          {lang === 'ko'
+                            ? 'Whisper 서버 정밀 전사 · 음향 유창성 분석 중...'
+                            : 'Transcribing with Whisper Acoustic STT...'}
+                        </span>
+                      )}
+                      {whisperMetrics && !whisperBusy && (
+                        <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-800">
+                          ✓ Whisper Acoustic Verified ({whisperMetrics.engine})
+                        </span>
+                      )}
                     </div>
                     <audio controls src={recordedAudioUrl} className="h-8 w-full" />
+
+                    {whisperMetrics && (
+                      <div className="grid grid-cols-2 gap-2 rounded-lg border border-stone-200 bg-[#FAF9F6] p-3 text-[11px] sm:grid-cols-4">
+                        <div>
+                          <div className="text-stone-500">{lang === 'ko' ? '말하기 속도' : 'Speech Rate'}</div>
+                          <div className="mt-0.5 font-mono text-sm font-bold text-stone-900">
+                            {whisperMetrics.wpm} WPM
+                          </div>
+                          <div className="text-[10px] text-stone-500">
+                            {whisperMetrics.wpm >= 120 && whisperMetrics.wpm <= 165
+                              ? lang === 'ko'
+                                ? '적정 속도 (120–165)'
+                                : 'Ideal zone'
+                              : whisperMetrics.wpm < 120
+                                ? lang === 'ko'
+                                  ? '다소 느림'
+                                  : 'Slightly slow'
+                                : lang === 'ko'
+                                  ? '다소 빠름'
+                                  : 'Fast'}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-stone-500">{lang === 'ko' ? '음향 명료도' : 'Acoustic Clarity'}</div>
+                          <div className="mt-0.5 font-mono text-sm font-bold text-[#1B365D]">
+                            {whisperMetrics.clarityPct}%
+                          </div>
+                          <div className="text-[10px] text-stone-500">
+                            {whisperMetrics.durationSec}s · {whisperMetrics.wordCount}w
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-stone-500">{lang === 'ko' ? '긴 침묵 (>1.2s)' : 'Long Pauses'}</div>
+                          <div className="mt-0.5 font-mono text-sm font-bold text-stone-900">
+                            {whisperMetrics.longPauses}{lang === 'ko' ? '회' : 'x'}
+                          </div>
+                          <div className="text-[10px] text-stone-500">
+                            {whisperMetrics.longPauses <= 1
+                              ? lang === 'ko'
+                                ? '매끄러운 흐름'
+                                : 'Smooth flow'
+                              : lang === 'ko'
+                                ? '연결어 활용 권장'
+                                : 'Use connectors'}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-stone-500">{lang === 'ko' ? '필러 (um/uh/like)' : 'Fillers'}</div>
+                          <div className="mt-0.5 font-mono text-sm font-bold text-stone-900">
+                            {whisperMetrics.fillerCount}{lang === 'ko' ? '회' : 'x'}
+                          </div>
+                          <div className="truncate text-[10px] text-stone-500">
+                            {whisperMetrics.fillerWords.length > 0
+                              ? whisperMetrics.fillerWords.slice(0, 3).join(', ')
+                              : lang === 'ko'
+                                ? '감지 없음'
+                                : 'None'}
+                          </div>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -914,10 +1075,12 @@ export const SpeakingLabView: React.FC<SpeakingLabViewProps> = ({
                         <Sparkles className="h-3.5 w-3.5" />
                       )}
                       {evaluating
-                        ? `${selectedModel} 채점 중...`
+                        ? lang === 'ko'
+                          ? 'AI 채점 중...'
+                          : 'Grading...'
                         : lang === 'ko'
-                          ? `인식된 답변 AI 채점 + 꼬리질문 (${selectedModel})`
-                          : `Grade Spoken Answer (${selectedModel})`}
+                          ? '답변 AI 정밀 채점 + 꼬리질문'
+                          : 'Grade Spoken Answer + Follow-Up'}
                     </button>
                   </div>
                 )}
