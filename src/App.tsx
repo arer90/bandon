@@ -3,6 +3,7 @@ import type { User } from '@supabase/supabase-js';
 import {
   BookOpen,
   ClipboardCheck,
+  Crown,
   FileText,
   LayoutDashboard,
   Maximize2,
@@ -41,7 +42,9 @@ import { ExamOnboardingView } from './components/ExamOnboardingView';
 import { DashboardView } from './components/DashboardView';
 import { AccountAuthModal } from './components/AccountAuthModal';
 import { MicroSprintModal } from './components/MicroSprintModal';
-import { getAiRuntimePrefs } from './engines/aiRuntimePrefs';
+import { getAiRuntimePrefs, setAiRuntimePrefs } from './engines/aiRuntimePrefs';
+import { getSavedPlanTier, savePlanTier, type PlanTier } from './engines/planTier';
+import type { GrammarMistakeEntry } from './engines/grammarMistakeLog';
 import {
   getSupabaseClient,
   pullCloudUserState,
@@ -75,6 +78,7 @@ const TEMPLATES_KEY = 'bandon_personal_templates_v3';
 const SPOKEN_KEY = 'bandon_spoken_logs_v3';
 const POLICY_KEY = 'bandon_policy_v3';
 const MEMORY_KEY = 'bandon_memory_v3';
+const GRAMMAR_MISTAKES_KEY = 'bandon_grammar_mistakes_v1';
 
 export default function App() {
   const [lang, setLang] = useState<Lang>('ko');
@@ -109,6 +113,10 @@ export default function App() {
   );
   const [spokenLogs, setSpokenLogs] = usePersistentState<SpokenAttemptLog[]>(SPOKEN_KEY, []);
   const [attempts, setAttempts] = usePersistentState<AttemptRecord[]>(ATTEMPTS_KEY, []);
+  const [grammarMistakes, setGrammarMistakes] = usePersistentState<GrammarMistakeEntry[]>(
+    GRAMMAR_MISTAKES_KEY,
+    []
+  );
 
   // Flue React SDK `useModel` hook (Strictly Top 2 Apache-2.0 Local Models: qwen3:8b & gpt-oss:20b)
   const { selectedModel, setSelectedModel, status: localLlmStatus } = useModel('qwen3:8b');
@@ -116,7 +124,8 @@ export default function App() {
   const [focusMode, setFocusMode] = useState<boolean>(false);
   const [serverWaking, setServerWaking] = useState<boolean>(false);
   const [authModalOpen, setAuthModalOpen] = useState<boolean>(false);
-  const [authModalTab, setAuthModalTab] = useState<'account' | 'ai_engine'>('account');
+  const [authModalTab, setAuthModalTab] = useState<'account' | 'ai_engine' | 'plans'>('account');
+  const [planTier, setPlanTier] = useState<PlanTier>(() => getSavedPlanTier());
   const [prefsOpen, setPrefsOpen] = useState<boolean>(false);
   const [aiPrefsTick, setAiPrefsTick] = useState<number>(0);
   const [sprintOpen, setSprintOpen] = useState<boolean>(false);
@@ -308,6 +317,19 @@ export default function App() {
     setPersonalTemplates((prev) => prev.filter((t) => t.id !== id));
   };
 
+  const handleLogGrammarMistake = (entry: GrammarMistakeEntry) => {
+    setGrammarMistakes((prev) => {
+      if (prev.some((m) => m.original.trim() === entry.original.trim() && m.skill === entry.skill)) {
+        return prev;
+      }
+      return [entry, ...prev.slice(0, 29)];
+    });
+  };
+
+  const handleResolveGrammarMistake = (id: string) => {
+    setGrammarMistakes((prev) => prev.filter((m) => m.id !== id));
+  };
+
   const handleSaveSpokenLog = (prompt: string, transcript: string) => {
     const trimmed = transcript.trim();
     if (trimmed.length < 8) return;
@@ -355,6 +377,7 @@ export default function App() {
         SPOKEN_KEY,
         POLICY_KEY,
         MEMORY_KEY,
+        GRAMMAR_MISTAKES_KEY,
       ].forEach((k) => window.localStorage.removeItem(k));
     } catch {
       // ignore
@@ -363,6 +386,7 @@ export default function App() {
     setFocusSections([]);
     setPersonalTemplates([]);
     setSpokenLogs([]);
+    setGrammarMistakes([]);
     setPolicy(DEFAULT_POLICY);
     setMemory(INITIAL_HERMES_MEMORY);
     setRunningDiagnostic(false);
@@ -467,7 +491,7 @@ export default function App() {
               </select>
             )}
 
-            {/* Clean AI Engine Pill */}
+            {/* Clean AI Engine Pill (Crisp Active State — Deep AI = 120B Reasoning!) */}
             {(() => {
               void aiPrefsTick;
               const prefs = getAiRuntimePrefs();
@@ -477,32 +501,42 @@ export default function App() {
                   ? prefs.byokProvider.toUpperCase()
                   : null;
               return (
-                <div className="inline-flex items-center rounded-lg border border-stone-200 bg-stone-50/90 p-0.5 text-[11px]">
+                <div className="inline-flex items-center rounded-lg border border-stone-200 bg-stone-100/90 p-0.5 text-[11px]">
                   <span
                     className={`mx-1.5 h-1.5 w-1.5 rounded-full ${
-                      localLlmStatus?.online || customLabel ? 'bg-emerald-500' : 'bg-stone-400'
+                      localLlmStatus?.online || customLabel ? 'bg-emerald-500' : 'bg-amber-400'
                     }`}
-                    title={localLlmStatus?.online ? 'AI Ready' : 'AI Connecting'}
+                    title={localLlmStatus?.online ? 'AI Ready' : 'AI Ready'}
                   />
                   <button
                     type="button"
-                    onClick={() => setSelectedModel('qwen3:8b')}
-                    className={`rounded-md px-2 py-1 font-semibold transition ${
+                    onClick={() => {
+                      setAiRuntimePrefs({ localCli: '', byokProvider: '', byokApiKey: '' });
+                      setAiPrefsTick((t) => t + 1);
+                      setSelectedModel('qwen3:8b');
+                    }}
+                    className={`rounded-md px-2.5 py-1 font-semibold transition ${
                       !customLabel && selectedModel === 'qwen3:8b'
-                        ? 'bg-white text-stone-900 shadow-sm'
-                        : 'text-stone-500 hover:text-stone-800'
+                        ? 'bg-[#1B365D] text-white shadow-sm'
+                        : 'text-stone-700 hover:bg-white'
                     }`}
+                    title={lang === 'ko' ? '빠른 응답 (20B 모델)' : 'Fast AI (20B)'}
                   >
                     {lang === 'ko' ? '빠른 AI' : 'Fast'}
                   </button>
                   <button
                     type="button"
-                    onClick={() => setSelectedModel('gpt-oss:20b')}
-                    className={`rounded-md px-2 py-1 font-semibold transition ${
+                    onClick={() => {
+                      setAiRuntimePrefs({ localCli: '', byokProvider: '', byokApiKey: '' });
+                      setAiPrefsTick((t) => t + 1);
+                      setSelectedModel('gpt-oss:20b');
+                    }}
+                    className={`rounded-md px-2.5 py-1 font-semibold transition ${
                       !customLabel && selectedModel === 'gpt-oss:20b'
-                        ? 'bg-white text-stone-900 shadow-sm'
-                        : 'text-stone-500 hover:text-stone-800'
+                        ? 'bg-[#1B365D] text-white shadow-sm'
+                        : 'text-stone-700 hover:bg-white'
                     }`}
+                    title={lang === 'ko' ? '심층 추론 (120B 모델 — 클릭해 즉시 전환)' : 'Deep AI (120B reasoning)'}
                   >
                     {lang === 'ko' ? '심층 AI' : 'Deep'}
                   </button>
@@ -517,13 +551,33 @@ export default function App() {
                         ? 'bg-[#1B365D] text-white'
                         : 'text-[#1B365D] hover:bg-white'
                     }`}
-                    title={lang === 'ko' ? 'ChatGPT · Claude · Gemini · MCP 연동' : 'Connect GPT / Claude / Gemini / MCP'}
+                    title={lang === 'ko' ? 'ChatGPT · Claude · Gemini · DeepSeek · MCP 연동' : 'Connect GPT / Claude / Gemini / DeepSeek / MCP'}
                   >
                     {customLabel ? `✓ ${customLabel}` : lang === 'ko' ? '+ 외부 AI' : '+ Connect AI'}
                   </button>
                 </div>
               );
             })()}
+
+            {/* Free / Pro Plan Pill */}
+            {examSelected && !focusMode && (
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthModalTab('plans');
+                  setAuthModalOpen(true);
+                }}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition ${
+                  planTier === 'pro'
+                    ? 'border-amber-400 bg-amber-50 text-amber-950'
+                    : 'border-stone-200 bg-white text-stone-700 hover:border-[#1B365D] hover:text-[#1B365D]'
+                }`}
+                title={lang === 'ko' ? '무료 Free / 유료 Pro 플랜 비교 및 전환' : 'Compare Free & Pro plans'}
+              >
+                <Crown className={`h-3.5 w-3.5 ${planTier === 'pro' ? 'text-amber-600' : 'text-stone-400'}`} />
+                {planTier === 'pro' ? 'PRO' : 'FREE'}
+              </button>
+            )}
 
             {examSelected && !focusMode && (
               <button
@@ -761,6 +815,7 @@ export default function App() {
               }
               onAddTraces={(newT) => setTraces((prev) => [...newT, ...prev].slice(0, 50))}
               onReportFlag={(flag) => setFlags((prev) => [flag, ...prev])}
+              onLogGrammarMistake={handleLogGrammarMistake}
             />
           ) : activeTab === 'mock' ? (
             <MockExamView
@@ -778,6 +833,8 @@ export default function App() {
               selectedModel={selectedModel}
               attempts={attempts}
               spokenLogs={spokenLogs.filter((s) => s.exam === policy.exam)}
+              grammarMistakes={grammarMistakes.filter((m) => m.exam === policy.exam)}
+              onResolveMistake={handleResolveGrammarMistake}
               memory={memory}
               playbackSpeed={policy.playbackSpeed}
               onUpdateMemory={setMemory}
@@ -794,8 +851,8 @@ export default function App() {
         <div className="mx-auto max-w-7xl space-y-1 px-4 text-center text-[11px] text-stone-500">
           <div className="font-semibold text-stone-700">
             {lang === 'ko'
-              ? 'BandOn Demo · 공개 파일럿 배포 버전 (결제·수강권 미포함 체험 빌드)'
-              : 'BandOn Demo · Public Pilot Release Preview'}
+              ? `BandOn · ${planTier === 'pro' ? 'Pro 플랜 활성' : 'Free 플랜'} · TOEFL 2026 · IELTS · GRE`
+              : `BandOn · ${planTier === 'pro' ? 'Pro Plan' : 'Free Plan'} · TOEFL 2026 · IELTS · GRE`}
           </div>
           <div>{pick(lang, UI_COPY.disclaimer)}</div>
         </div>
@@ -828,6 +885,11 @@ export default function App() {
         lang={lang}
         open={authModalOpen}
         initialTab={authModalTab}
+        planTier={planTier}
+        onChangePlanTier={(next) => {
+          setPlanTier(next);
+          savePlanTier(next);
+        }}
         onClose={() => setAuthModalOpen(false)}
         user={cloudUser}
         syncStatus={syncStatus}

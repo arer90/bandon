@@ -17,6 +17,10 @@ import { getBandOnAiRequestHeaders } from '../engines/aiRuntimePrefs';
 import { extractRecurringHabits } from '../engines/recurringHabitExtractor';
 import { WritingDiffView } from './WritingDiffView';
 import {
+  classifyGrammarCategory,
+  type GrammarMistakeEntry,
+} from '../engines/grammarMistakeLog';
+import {
   TEMPLATE_SLOTS,
   type PersonalTemplateItem,
   type TemplateSlotKind,
@@ -48,6 +52,7 @@ interface WritingCoachViewProps {
   onDeleteTemplate: (id: string) => void;
   onAddTraces: (traces: GatewayTraceEvent[]) => void;
   onReportFlag: (flag: ErrorFlagRecord) => void;
+  onLogGrammarMistake?: (entry: GrammarMistakeEntry) => void;
 }
 
 type WritingPromptMode = 'ielts_task1' | 'ielts_task2' | 'toefl_disc' | 'gre_issue';
@@ -62,6 +67,7 @@ export const WritingCoachView: React.FC<WritingCoachViewProps> = ({
   onSaveTemplate,
   onDeleteTemplate,
   onAddTraces,
+  onLogGrammarMistake,
 }) => {
   const initialModeForExam = (ex: PersonalizationPolicy['exam']): WritingPromptMode =>
     ex === 'toefl2026' ? 'toefl_disc' : ex === 'gre' ? 'gre_issue' : 'ielts_task1';
@@ -223,10 +229,25 @@ export const WritingCoachView: React.FC<WritingCoachViewProps> = ({
       if (liveRes.ok && liveRes.liveLocal && liveRes.data) {
         setResult(liveRes.data);
         setRevisionCount((c) => c + 1);
+        if (onLogGrammarMistake && Array.isArray(liveRes.data.topFixes)) {
+          liveRes.data.topFixes.slice(0, 2).forEach((fix, idx) => {
+            const reasonTxt = pick(lang, fix.reason);
+            onLogGrammarMistake({
+              id: `wr_err_${Date.now()}_${idx}`,
+              exam: policy.exam,
+              skill: 'writing',
+              category: classifyGrammarCategory(`${reasonTxt} ${fix.original} ${fix.upgraded}`),
+              original: fix.original,
+              corrected: fix.upgraded,
+              reason: reasonTxt,
+              createdAt: new Date().toLocaleTimeString('en-GB', { hour12: false }),
+            });
+          });
+        }
         setRunInfo(
           lang === 'ko'
-            ? `로컬 모델(${liveRes.modelUsed}) 실추론 완료 · ${liveRes.trace?.latencyMs ?? 0}ms`
-            : `Evaluated locally via ${liveRes.modelUsed} · ${liveRes.trace?.latencyMs ?? 0}ms`
+            ? `AI 정밀 첨삭 완료 · 문법 실수 노트에 자동 저장됨 (${liveRes.trace?.latencyMs ?? 0}ms)`
+            : `AI grading done · mistakes auto-logged (${liveRes.trace?.latencyMs ?? 0}ms)`
         );
         return;
       }
@@ -246,6 +267,21 @@ export const WritingCoachView: React.FC<WritingCoachViewProps> = ({
       }
       setResult(fallbackRes.data);
       setRevisionCount((c) => c + 1);
+      if (onLogGrammarMistake && Array.isArray(fallbackRes.data.topFixes)) {
+        fallbackRes.data.topFixes.slice(0, 2).forEach((fix, idx) => {
+          const reasonTxt = pick(lang, fix.reason);
+          onLogGrammarMistake({
+            id: `wr_err_${Date.now()}_${idx}`,
+            exam: policy.exam,
+            skill: 'writing',
+            category: classifyGrammarCategory(`${reasonTxt} ${fix.original} ${fix.upgraded}`),
+            original: fix.original,
+            corrected: fix.upgraded,
+            reason: reasonTxt,
+            createdAt: new Date().toLocaleTimeString('en-GB', { hour12: false }),
+          });
+        });
+      }
       setRunInfo(
         lang === 'ko'
           ? '로컬 프리뷰 모드'

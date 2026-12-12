@@ -1,8 +1,11 @@
 import React, { useState } from 'react';
 import type { User } from '@supabase/supabase-js';
 import {
+  Check,
   Cloud,
+  Crown,
   Download,
+  ExternalLink,
   KeyRound,
   LogOut,
   ShieldCheck,
@@ -20,6 +23,12 @@ import {
   type LocalCliChoice,
 } from '../engines/aiRuntimePrefs';
 import {
+  FREE_DAILY_AI_LIMIT,
+  getRemainingFreeAiCalls,
+  PLAN_FEATURE_COMPARISON,
+  type PlanTier,
+} from '../engines/planTier';
+import {
   isSupabaseConfigured,
   signInWithApple,
   signInWithEmailPassword,
@@ -31,7 +40,9 @@ import {
 interface AccountAuthModalProps {
   lang: Lang;
   open: boolean;
-  initialTab?: 'account' | 'ai_engine';
+  initialTab?: 'account' | 'ai_engine' | 'plans';
+  planTier: PlanTier;
+  onChangePlanTier: (tier: PlanTier) => void;
   onClose: () => void;
   user: User | null;
   syncStatus: string | null;
@@ -47,6 +58,8 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
   lang,
   open,
   initialTab = 'account',
+  planTier,
+  onChangePlanTier,
   onClose,
   user,
   syncStatus,
@@ -57,7 +70,7 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
   onUserChanged,
   onAiPrefsChanged,
 }) => {
-  const [tab, setTab] = useState<'account' | 'ai_engine'>(initialTab);
+  const [tab, setTab] = useState<'account' | 'ai_engine' | 'plans'>(initialTab);
   const [copiedMcp, setCopiedMcp] = useState(false);
 
   React.useEffect(() => {
@@ -157,6 +170,20 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => setTab('plans')}
+            className={`border-b-2 px-3 py-2 ${
+              tab === 'plans'
+                ? 'border-[#1B365D] text-[#1B365D]'
+                : 'border-transparent text-stone-500 hover:text-stone-800'
+            }`}
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <Crown className="h-3.5 w-3.5 text-amber-600" />
+              {lang === 'ko' ? '무료 · Pro 플랜' : 'Free & Pro Plans'}
+            </span>
+          </button>
+          <button
+            type="button"
             onClick={() => setTab('ai_engine')}
             className={`border-b-2 px-3 py-2 ${
               tab === 'ai_engine'
@@ -166,13 +193,179 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
           >
             <span className="inline-flex items-center gap-1.5">
               <Terminal className="h-3.5 w-3.5" />
-              {lang === 'ko' ? '구독 CLI · 개인 API 키 (BYOK)' : 'Subscription CLI & BYOK'}
+              {lang === 'ko' ? '외부 AI · 구독 연동' : 'External AI & MCP'}
             </span>
           </button>
         </div>
 
         <div className="space-y-4 p-5 text-xs">
-          {tab === 'account' ? (
+          {tab === 'plans' ? (
+            <div className="space-y-4">
+              <div className="grid gap-3 sm:grid-cols-2">
+                {/* FREE PLAN CARD */}
+                <div
+                  className={`flex flex-col justify-between rounded-xl border p-4 ${
+                    planTier === 'free'
+                      ? 'border-[#1B365D] bg-[#EFF4FA]/40 ring-1 ring-[#1B365D]/30'
+                      : 'border-stone-200 bg-white'
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold uppercase tracking-wider text-stone-500">
+                        Free
+                      </span>
+                      {planTier === 'free' && (
+                        <span className="rounded-full bg-[#1B365D] px-2 py-0.5 text-[10px] font-bold text-white">
+                          {lang === 'ko' ? '현재 플랜' : 'Current'}
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-1 font-serif text-2xl font-bold text-stone-900">
+                      {lang === 'ko' ? '₩0' : '$0'}
+                      <span className="ml-1 font-sans text-xs font-normal text-stone-500">
+                        / {lang === 'ko' ? '평생 무료' : 'forever'}
+                      </span>
+                    </div>
+                    <p className="mt-1.5 text-[11px] leading-relaxed text-stone-600">
+                      {lang === 'ko'
+                        ? `3개 시험 핵심 학습, 기본 모의 10세트, 개인화 FSRS 단어장, 일일 AI ${FREE_DAILY_AI_LIMIT}회 무료 제공`
+                        : `All 3 exams, 10 built-in mocks, adaptive FSRS vocab, and ${FREE_DAILY_AI_LIMIT} free AI calls/day.`}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={planTier === 'free'}
+                    onClick={() => onChangePlanTier('free')}
+                    className="mt-3 w-full rounded-lg border border-stone-300 bg-white py-2 text-xs font-semibold text-stone-800 hover:bg-stone-50 disabled:opacity-50"
+                  >
+                    {planTier === 'free'
+                      ? lang === 'ko'
+                        ? '무료 플랜 사용 중'
+                        : 'Active Free Plan'
+                      : lang === 'ko'
+                        ? '무료 플랜으로 전환'
+                        : 'Switch to Free'}
+                  </button>
+                </div>
+
+                {/* PRO PLAN CARD */}
+                <div
+                  className={`flex flex-col justify-between rounded-xl border p-4 ${
+                    planTier === 'pro'
+                      ? 'border-[#1B365D] bg-[#1B365D] text-white'
+                      : 'border-stone-300 bg-[#FAF9F6]'
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-center justify-between">
+                      <span
+                        className={`inline-flex items-center gap-1 text-xs font-bold uppercase tracking-wider ${
+                          planTier === 'pro' ? 'text-amber-300' : 'text-[#1B365D]'
+                        }`}
+                      >
+                        <Crown className="h-3.5 w-3.5" />
+                        BandOn Pro
+                      </span>
+                      {planTier === 'pro' && (
+                        <span className="rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-bold text-stone-950">
+                          {lang === 'ko' ? 'PRO 활성' : 'PRO ACTIVE'}
+                        </span>
+                      )}
+                    </div>
+                    <div
+                      className={`mt-1 font-serif text-2xl font-bold ${
+                        planTier === 'pro' ? 'text-white' : 'text-stone-900'
+                      }`}
+                    >
+                      {lang === 'ko' ? '₩14,900' : '$12'}
+                      <span
+                        className={`ml-1 font-sans text-xs font-normal ${
+                          planTier === 'pro' ? 'text-white/75' : 'text-stone-500'
+                        }`}
+                      >
+                        / {lang === 'ko' ? '월' : 'month'}
+                      </span>
+                    </div>
+                    <p
+                      className={`mt-1.5 text-[11px] leading-relaxed ${
+                        planTier === 'pro' ? 'text-white/85' : 'text-stone-600'
+                      }`}
+                    >
+                      {lang === 'ko'
+                        ? '무제한 AI 전 영역 모의고사·내 자료 시험 변환·심층 120B AI·Whisper 정밀 음향 분석·클라우드 동기화'
+                        : 'Unlimited All-Skills AI Mocks, Material Converter, Deep 120B AI, Whisper Acoustic STT & Cloud Sync.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onChangePlanTier(planTier === 'pro' ? 'free' : 'pro')}
+                    className={`mt-3 w-full rounded-lg py-2 text-xs font-semibold transition ${
+                      planTier === 'pro'
+                        ? 'bg-white text-[#1B365D] hover:bg-stone-100'
+                        : 'bg-[#1B365D] text-white hover:bg-[#142947]'
+                    }`}
+                  >
+                    {planTier === 'pro'
+                      ? lang === 'ko'
+                        ? 'Pro 체험 사용 중 (클릭 시 Free 전환)'
+                        : 'Pro Active (Switch to Free)'
+                      : lang === 'ko'
+                        ? 'Pro 7일 무료 체험 즉시 활성화'
+                        : 'Activate 7-Day Pro Preview'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Current Daily Quota Pill */}
+              <div className="flex items-center justify-between rounded-lg border border-stone-200 bg-stone-50 px-3.5 py-2 text-[11px]">
+                <span className="font-semibold text-stone-700">
+                  {lang === 'ko' ? '오늘의 AI 생성·첨삭 잔여 한도' : 'Today’s AI Generation & Grading Quota'}
+                </span>
+                <span className="font-mono font-bold text-[#1B365D]">
+                  {(() => {
+                    const rem = getRemainingFreeAiCalls(planTier);
+                    return rem === 'unlimited'
+                      ? lang === 'ko'
+                        ? '무제한 (Pro)'
+                        : 'Unlimited (Pro)'
+                      : `${rem} / ${FREE_DAILY_AI_LIMIT}`;
+                  })()}
+                </span>
+              </div>
+
+              {/* Clean Feature Comparison Table */}
+              <div className="overflow-hidden rounded-lg border border-stone-200">
+                <table className="w-full text-left text-[11px]">
+                  <thead className="bg-stone-50 text-stone-600">
+                    <tr>
+                      <th className="px-3 py-2 font-semibold">{lang === 'ko' ? '기능' : 'Feature'}</th>
+                      <th className="px-3 py-2 font-semibold">Free</th>
+                      <th className="px-3 py-2 font-semibold text-[#1B365D]">Pro</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-stone-200 bg-white">
+                    {PLAN_FEATURE_COMPARISON.map((row) => (
+                      <tr key={row.featureEn}>
+                        <td className="px-3 py-2 font-medium text-stone-800">
+                          {lang === 'ko' ? row.featureKo : row.featureEn}
+                        </td>
+                        <td className="px-3 py-2 text-stone-600">
+                          {lang === 'ko' ? row.freeKo : row.freeEn}
+                        </td>
+                        <td className="px-3 py-2 font-semibold text-[#1B365D]">
+                          <span className="inline-flex items-center gap-1">
+                            <Check className="h-3 w-3 text-emerald-600" />
+                            {lang === 'ko' ? row.proKo : row.proEn}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : tab === 'account' ? (
             <>
               {user ? (
                 <div className="space-y-3 rounded border border-emerald-200 bg-emerald-50/70 p-4">
@@ -360,6 +553,30 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
                 <div className="mt-1.5 rounded border border-purple-200 bg-white px-2.5 py-1 font-mono text-[11px] text-purple-950">
                   {typeof window !== 'undefined' ? `${window.location.origin}/mcp` : 'https://bandon-ten.vercel.app/mcp'}
                 </div>
+                <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[10px]">
+                  <span className="font-semibold text-stone-600">
+                    {lang === 'ko' ? '구독 웹 바로 열기:' : 'Open subscription app:'}
+                  </span>
+                  {(
+                    [
+                      ['ChatGPT', 'https://chatgpt.com/'],
+                      ['Claude', 'https://claude.ai/'],
+                      ['Gemini', 'https://gemini.google.com/'],
+                      ['DeepSeek', 'https://chat.deepseek.com/'],
+                    ] as const
+                  ).map(([name, href]) => (
+                    <a
+                      key={name}
+                      href={href}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 rounded border border-purple-200 bg-white px-2 py-0.5 font-semibold text-purple-900 hover:bg-purple-100"
+                    >
+                      {name}
+                      <ExternalLink className="h-2.5 w-2.5" />
+                    </a>
+                  ))}
+                </div>
               </div>
 
               {/* 2. Local-Only Personal Subscription CLI Bridge (Hidden on public cloud unless local!) */}
@@ -412,13 +629,13 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
                 <div className="flex items-center gap-1.5 font-bold text-stone-900">
                   <KeyRound className="h-3.5 w-3.5 text-[#6D28D9]" />
                   {lang === 'ko'
-                    ? '외부 AI 직접 연결 (ChatGPT · Claude · Gemini · Groq)'
-                    : 'Connect External AI (ChatGPT · Claude · Gemini · Groq)'}
+                    ? '외부 AI 직접 연결 (ChatGPT · Claude · Gemini · DeepSeek · Groq)'
+                    : 'Connect External AI (ChatGPT · Claude · Gemini · DeepSeek · Groq)'}
                 </div>
                 <p className="mt-1 text-[11px] text-stone-600">
                   {lang === 'ko'
-                    ? '기본 무료 AI(Apache-2.0 상업 안전 오픈 모델) 외에 원하시는 모델의 API 키를 임시 연결할 수 있습니다. 키는 이 탭 메모리에만 유지됩니다.'
-                    : 'Optionally connect OpenAI, Anthropic, Gemini, or Groq. Keys stay strictly in tab memory and are never stored.'}
+                    ? '기본 무료 AI(빠른 20B · 심층 120B) 외에 원하시는 AI의 API 키를 임시 연결할 수 있습니다. 키는 이 탭 메모리에만 유지됩니다.'
+                    : 'Optionally connect OpenAI, Anthropic, Gemini, DeepSeek, or Groq. Keys stay strictly in tab memory.'}
                 </p>
                 <div className="mt-2.5 grid gap-2 sm:grid-cols-3">
                   <select
@@ -430,6 +647,7 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
                     <option value="openai">ChatGPT (OpenAI)</option>
                     <option value="anthropic">Claude (Anthropic)</option>
                     <option value="gemini">Gemini (Google)</option>
+                    <option value="deepseek">DeepSeek (deepseek-chat)</option>
                     <option value="groq">Groq</option>
                   </select>
                   <input

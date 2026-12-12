@@ -69,7 +69,7 @@ function isAllowedOrigin(origin?: string): boolean {
   return false;
 }
 
-const VALID_BYOK_PROVIDERS = new Set<string>(['openai', 'anthropic', 'gemini', 'groq']);
+const VALID_BYOK_PROVIDERS = new Set<string>(['openai', 'anthropic', 'gemini', 'deepseek', 'groq']);
 
 function extractRequestAiOverrides(req: express.Request): {
   localCli: LocalCliProvider | null;
@@ -288,6 +288,54 @@ app.post('/api/v1/tts/speak', async (req, res) => {
     }
   } catch {
     // proceed to Neural edge-tts
+  }
+
+  // 1.5) Groq Cloud Neural TTS (Orpheus v1 English — works natively on Vercel Serverless using GROQ_API_KEY!)
+  const groqTtsKey = process.env.GROQ_API_KEY?.trim();
+  if (groqTtsKey && cleanText.length <= 950) {
+    try {
+      const orpheusVoice =
+        accent === 'us_female'
+          ? 'hannah'
+          : accent === 'uk_male'
+            ? 'daniel'
+            : accent === 'uk_female'
+              ? 'autumn'
+              : 'troy';
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 9000);
+      const gRes = await fetch('https://api.groq.com/openai/v1/audio/speech', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${groqTtsKey}`,
+        },
+        body: JSON.stringify({
+          model: 'canopylabs/orpheus-v1-english',
+          voice: orpheusVoice,
+          input: cleanText,
+          response_format: 'wav',
+        }),
+        signal: ctrl.signal,
+      });
+      clearTimeout(timer);
+      if (gRes.ok) {
+        const wavBuf = Buffer.from(await gRes.arrayBuffer());
+        if (wavBuf.length > 512) {
+          if (ttsAudioCache.size > 120) {
+            const firstKey = ttsAudioCache.keys().next().value;
+            if (firstKey) ttsAudioCache.delete(firstKey);
+          }
+          ttsAudioCache.set(cacheKey, { buf: wavBuf, contentType: 'audio/wav' });
+          res.setHeader('Content-Type', 'audio/wav');
+          res.setHeader('X-TTS-Engine', `groq-orpheus:${orpheusVoice}`);
+          res.send(wavBuf);
+          return;
+        }
+      }
+    } catch {
+      // proceed to msedge-tts / local fallback
+    }
   }
 
   // 2) Pure Node.js Microsoft Neural Voice (works natively on Vercel Serverless Node 22!)
@@ -1879,6 +1927,317 @@ Return ONLY valid JSON:
     blindSolveVerified: verifiedFlags.every(Boolean),
     sectionsCovered: questions.map((q) => q.section),
     questions,
+  });
+});
+
+// Real-Time High-Scoring (CEFR C1/C2) Exam Vocabulary Recommender Agent
+const HIGH_SCORING_VOCAB_FALLBACK: Record<
+  string,
+  {
+    word: string;
+    ipa: string;
+    bandBoostLabel: string;
+    replacesBasic: string;
+    meaningKo: string;
+    meaningEn: string;
+    collocations: string[];
+    exampleSentence: string;
+    frequencyTier: string;
+  }[]
+> = {
+  toefl2026: [
+    {
+      word: 'mitigate',
+      ipa: '/ˈmɪt.ɪ.ɡeɪt/',
+      bandBoostLabel: 'TOEFL 5.5+ / C1',
+      replacesBasic: 'reduce / make less bad',
+      meaningKo: '완화하다, 피해를 줄이다',
+      meaningEn: 'to make something harmful or severe less intense',
+      collocations: ['mitigate climate risks', 'mitigate adverse effects'],
+      exampleSentence: 'Expanding urban tree canopies can substantially mitigate afternoon heat-island stress.',
+      frequencyTier: 'Top-1% High Frequency',
+    },
+    {
+      word: 'pivotal',
+      ipa: '/ˈpɪv.ə.təl/',
+      bandBoostLabel: 'TOEFL 5.5+ / C1',
+      replacesBasic: 'very important',
+      meaningKo: '중추적인, 결정적인',
+      meaningEn: 'of crucial importance to the development or success of something',
+      collocations: ['play a pivotal role', 'a pivotal turning point'],
+      exampleSentence: 'Transparent peer feedback plays a pivotal role in accelerating student writing gains.',
+      frequencyTier: 'Top-1% High Frequency',
+    },
+    {
+      word: 'substantiate',
+      ipa: '/səbˈstæn.ʃi.eɪt/',
+      bandBoostLabel: 'TOEFL 6.0 / C2',
+      replacesBasic: 'prove / support',
+      meaningKo: '구체적 근거로 입증하다',
+      meaningEn: 'to provide solid evidence to prove the truth of a claim',
+      collocations: ['substantiate an argument', 'empirically substantiated'],
+      exampleSentence: 'Longitudinal field trials substantiated the hypothesis that soil microbes boost crop resilience.',
+      frequencyTier: 'High-Scoring Academic',
+    },
+    {
+      word: 'viable',
+      ipa: '/ˈvaɪ.ə.bəl/',
+      bandBoostLabel: 'TOEFL 5.5+ / C1',
+      replacesBasic: 'good / workable',
+      meaningKo: '실행 가능한, 타당한',
+      meaningEn: 'capable of working successfully and sustainably',
+      collocations: ['a viable alternative', 'economically viable'],
+      exampleSentence: 'Shared micro-transit represents a viable alternative for low-density suburban corridors.',
+      frequencyTier: 'Top-1% High Frequency',
+    },
+    {
+      word: 'ramification',
+      ipa: '/ˌræm.ɪ.fɪˈkeɪ.ʃən/',
+      bandBoostLabel: 'TOEFL 6.0 / C2',
+      replacesBasic: 'bad result / problem',
+      meaningKo: '(장기적) 파급 효과, 결과',
+      meaningEn: 'a complex or unwelcome consequence of an action or policy',
+      collocations: ['far-reaching ramifications', 'policy ramifications'],
+      exampleSentence: 'Automating entry-level tasks carries far-reaching ramifications for graduate training.',
+      frequencyTier: 'High-Scoring Academic',
+    },
+  ],
+  ielts: [
+    {
+      word: 'exacerbate',
+      ipa: '/ɪɡˈzæs.ə.beɪt/',
+      bandBoostLabel: 'IELTS Band 8.0+ / C1',
+      replacesBasic: 'make worse',
+      meaningKo: '(문제·상황을) 더욱 악화시키다',
+      meaningEn: 'to make an existing problem or negative condition worse',
+      collocations: ['exacerbate inequality', 'exacerbate traffic congestion'],
+      exampleSentence: 'Unregulated short-term rentals can exacerbate housing shortages in historic city centres.',
+      frequencyTier: 'Top-1% High Frequency',
+    },
+    {
+      word: 'indispensable',
+      ipa: '/ˌɪn.dɪˈspen.sə.bəl/',
+      bandBoostLabel: 'IELTS Band 8.0+ / C1',
+      replacesBasic: 'very important / necessary',
+      meaningKo: '없어서는 안 될, 필수 불가결한',
+      meaningEn: 'absolutely necessary and impossible to do without',
+      collocations: ['an indispensable component', 'prove indispensable'],
+      exampleSentence: 'Reliable public rail links have become indispensable to sustainable metropolitan growth.',
+      frequencyTier: 'Top-1% High Frequency',
+    },
+    {
+      word: 'pragmatic',
+      ipa: '/præɡˈmæt.ɪk/',
+      bandBoostLabel: 'IELTS Band 8.0+ / C1',
+      replacesBasic: 'practical / realistic',
+      meaningKo: '실용적인, 현실적인',
+      meaningEn: 'dealing with matters sensibly and realistically rather than theoretically',
+      collocations: ['a pragmatic approach', 'pragmatic policy'],
+      exampleSentence: 'Combining congestion pricing with expanded bus routes offers a pragmatic compromise.',
+      frequencyTier: 'High-Scoring Academic',
+    },
+    {
+      word: 'disparity',
+      ipa: '/dɪˈspær.ə.ti/',
+      bandBoostLabel: 'IELTS Band 8.0+ / C1',
+      replacesBasic: 'big difference',
+      meaningKo: '격차, 불균형',
+      meaningEn: 'a significant and often unfair difference between groups or regions',
+      collocations: ['bridge the disparity', 'regional disparity'],
+      exampleSentence: 'Targeted broadband subsidies help narrow the educational disparity between urban and rural schools.',
+      frequencyTier: 'Top-1% High Frequency',
+    },
+    {
+      word: 'foster',
+      ipa: '/ˈfɒs.tər/',
+      bandBoostLabel: 'IELTS Band 7.5+ / C1',
+      replacesBasic: 'help grow / make',
+      meaningKo: '조성하다, 촉진하다',
+      meaningEn: 'to encourage the development of something desirable',
+      collocations: ['foster innovation', 'foster social cohesion'],
+      exampleSentence: 'Accessible neighbourhood libraries foster lifelong learning and community trust.',
+      frequencyTier: 'Top-1% High Frequency',
+    },
+  ],
+  gre: [
+    {
+      word: 'ephemeral',
+      ipa: '/ɪˈfem.ər.əl/',
+      bandBoostLabel: 'GRE 162+ / C2',
+      replacesBasic: 'short-lived',
+      meaningKo: '일시적인, 덧없는',
+      meaningEn: 'lasting for a very brief period of time',
+      collocations: ['ephemeral trend', 'ephemeral popularity'],
+      exampleSentence: 'Critics noted that the startup’s viral advantage proved ephemeral once incumbents matched its features.',
+      frequencyTier: 'Top-1% GRE Core',
+    },
+    {
+      word: 'equivocal',
+      ipa: '/ɪˈkwɪv.ə.kəl/',
+      bandBoostLabel: 'GRE 162+ / C2',
+      replacesBasic: 'unclear / ambiguous',
+      meaningKo: '모호한, 양면적으로 해석되는',
+      meaningEn: 'open to more than one interpretation; deliberately ambiguous',
+      collocations: ['equivocal findings', 'an equivocal response'],
+      exampleSentence: 'Because the pilot data remained equivocal, the committee deferred any binding recommendation.',
+      frequencyTier: 'Top-1% GRE Core',
+    },
+    {
+      word: 'corroborate',
+      ipa: '/kəˈrɒb.ə.reɪt/',
+      bandBoostLabel: 'GRE 160+ / C1',
+      replacesBasic: 'confirm / support',
+      meaningKo: '(독립적 증거로) 확증하다',
+      meaningEn: 'to confirm or give independent support to a statement or theory',
+      collocations: ['corroborate a claim', 'independently corroborated'],
+      exampleSentence: 'Ice-core isotope measurements corroborated the archival drought chronicles.',
+      frequencyTier: 'Top-1% GRE Core',
+    },
+    {
+      word: 'ubiquitous',
+      ipa: '/juːˈbɪk.wɪ.təs/',
+      bandBoostLabel: 'GRE 160+ / C1',
+      replacesBasic: 'everywhere / very common',
+      meaningKo: '어디에나 있는, 편재하는',
+      meaningEn: 'present, appearing, or found everywhere',
+      collocations: ['become ubiquitous', 'ubiquitous sensors'],
+      exampleSentence: 'Low-cost air-quality sensors have become ubiquitous across municipal transit hubs.',
+      frequencyTier: 'Top-1% GRE Core',
+    },
+    {
+      word: 'disparate',
+      ipa: '/ˈdɪs.pər.ət/',
+      bandBoostLabel: 'GRE 162+ / C2',
+      replacesBasic: 'very different',
+      meaningKo: '본질적으로 이질적인, 판이한',
+      meaningEn: 'fundamentally different in kind and not easily compared',
+      collocations: ['disparate disciplines', 'reconcile disparate datasets'],
+      exampleSentence: 'The review synthesized disparate epidemiological studies into a single risk index.',
+      frequencyTier: 'Top-1% GRE Core',
+    },
+  ],
+};
+
+app.post('/api/v1/open-content/recommend-vocab', async (req, res) => {
+  const exam = String(req.body?.exam ?? 'toefl2026');
+  const model = req.body?.model === 'gpt-oss:20b' ? 'gpt-oss:20b' : 'qwen3:8b';
+  const lang = req.body?.lang === 'en' ? 'en' : 'ko';
+  const weakTopics = Array.isArray(req.body?.weakTopics)
+    ? req.body.weakTopics.map((s: unknown) => String(s)).slice(0, 5)
+    : [];
+  const basicWordsUsed = Array.isArray(req.body?.basicWordsUsed)
+    ? req.body.basicWordsUsed.map((s: unknown) => String(s)).slice(0, 6)
+    : [];
+
+  const overrides = extractRequestAiOverrides(req);
+  if (overrides.cliBlockedOnCloud) {
+    res.status(403).json({ ok: false, error: 'Local subscription CLI mode is disabled on cloud deployments.' });
+    return;
+  }
+
+  const gw = guardPublicLlmInput({
+    clientKey: req.ip || 'local',
+    route: '/api/v1/open-content/recommend-vocab',
+    exam,
+    rawInput: `${exam} ${weakTopics.join(' ')} ${basicWordsUsed.join(' ')}`,
+  });
+  if (!gw.ok) {
+    res.status(gw.statusCode).json({ ok: false, error: gw.error });
+    return;
+  }
+
+  const sysPrompt = `You are a ${exam.toUpperCase()} Lexical Resource coach. Recommend 5 high-frequency, high-scoring (CEFR C1/C2) exam vocabulary words that directly boost exam scores (Band 8.0+ / TOEFL 5.5+ / GRE 160+).
+Return ONLY valid JSON:
+{"items":[{"word":"...","ipa":"/..../","bandBoostLabel":"TOEFL 5.5+ / C1","replacesBasic":"basic word it upgrades","meaningKo":"concise Korean meaning","meaningEn":"concise English meaning","collocations":["collocation 1","collocation 2"],"exampleSentence":"natural 1-sentence academic example","frequencyTier":"Top-1% High Frequency"}]}
+Provide exactly 5 distinct, high-impact words tailored to the learner's weak topics and basic words.`;
+
+  const userPrompt = `Exam: ${exam.toUpperCase()}.
+Learner's weak/missed topics: ${weakTopics.length ? weakTopics.join(', ') : 'academic science, urban policy, education, environment'}.
+Overused basic words detected in learner's Writing/Speaking: ${basicWordsUsed.length ? basicWordsUsed.join(', ') : 'important, good, bad, problem, help, big'}.
+Recommend 5 fresh high-scoring C1/C2 exam vocabulary upgrades in strict JSON.`;
+
+  let items: typeof HIGH_SCORING_VOCAB_FALLBACK.toefl2026 = [];
+  let modelUsed = 'high-scoring-vocab-verified';
+
+  const extractVocabItems = (parsed: unknown) => {
+    if (!parsed || typeof parsed !== 'object') return [];
+    const arr = (parsed as { items?: unknown[] }).items;
+    if (!Array.isArray(arr)) return [];
+    return arr
+      .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+      .map((x) => ({
+        word: String(x.word ?? '').trim(),
+        ipa: String(x.ipa ?? '').trim() || `/${String(x.word ?? '').toLowerCase()}/`,
+        bandBoostLabel: String(x.bandBoostLabel ?? `${exam.toUpperCase()} C1/C2`).trim(),
+        replacesBasic: String(x.replacesBasic ?? 'basic expression').trim(),
+        meaningKo: String(x.meaningKo ?? '').trim(),
+        meaningEn: String(x.meaningEn ?? '').trim(),
+        collocations: Array.isArray(x.collocations)
+          ? x.collocations.map((c) => String(c).trim()).filter(Boolean).slice(0, 3)
+          : [],
+        exampleSentence: String(x.exampleSentence ?? '').trim(),
+        frequencyTier: String(x.frequencyTier ?? 'High-Scoring Academic').trim(),
+      }))
+      .filter((x) => x.word.length >= 3 && (x.meaningKo.length >= 2 || x.meaningEn.length >= 4))
+      .slice(0, 5);
+  };
+
+  if (overrides.localCli) {
+    const cli = await callLocalSubscriptionCliJson({
+      provider: overrides.localCli,
+      systemPrompt: sysPrompt,
+      userPrompt,
+    });
+    if (cli.ok && cli.parsed) {
+      const v = extractVocabItems(cli.parsed);
+      if (v.length >= 3) {
+        items = v;
+        modelUsed = cli.modelId;
+      }
+    }
+  }
+  if (items.length === 0 && overrides.byok) {
+    const byokRes = await callByokLlmJson({
+      byok: overrides.byok,
+      systemPrompt: sysPrompt,
+      userPrompt,
+      maxTokens: 1600,
+      temperature: 0.55,
+    });
+    if (byokRes.ok && byokRes.parsed) {
+      const v = extractVocabItems(byokRes.parsed);
+      if (v.length >= 3) {
+        items = v;
+        modelUsed = byokRes.modelId;
+      }
+    }
+  }
+  if (items.length === 0) {
+    const cloud = await callCloudFreeLlmJson({
+      modelAlias: model,
+      systemPrompt: sysPrompt,
+      userPrompt,
+      maxTokens: 1600,
+      temperature: 0.55,
+    });
+    if (cloud.ok && cloud.parsed) {
+      const v = extractVocabItems(cloud.parsed);
+      if (v.length >= 3) {
+        items = v;
+        modelUsed = cloud.modelId;
+      }
+    }
+  }
+
+  if (items.length === 0) {
+    items = HIGH_SCORING_VOCAB_FALLBACK[exam] ?? HIGH_SCORING_VOCAB_FALLBACK.toefl2026;
+  }
+
+  res.json({
+    ok: true,
+    lang,
+    modelUsed,
+    items,
   });
 });
 

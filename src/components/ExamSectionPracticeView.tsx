@@ -48,6 +48,7 @@ import {
 import { WritingCoachView } from './WritingCoachView';
 import { SpeakingLabView } from './SpeakingLabView';
 import { InteractivePassage } from './InteractivePassage';
+import type { GrammarMistakeEntry } from '../engines/grammarMistakeLog';
 
 interface ExamSectionPracticeViewProps {
   lang: Lang;
@@ -77,6 +78,7 @@ interface ExamSectionPracticeViewProps {
   onResetTaskHistory: (taskId: string) => void;
   onAddTraces: (traces: GatewayTraceEvent[]) => void;
   onReportFlag: (flag: ErrorFlagRecord) => void;
+  onLogGrammarMistake?: (entry: GrammarMistakeEntry) => void;
 }
 
 const ALL_SECTION_TASK_ID = '__ALL_IN_SECTION__';
@@ -141,6 +143,7 @@ export const ExamSectionPracticeView: React.FC<ExamSectionPracticeViewProps> = (
   onResetTaskHistory,
   onAddTraces,
   onReportFlag,
+  onLogGrammarMistake,
 }) => {
   const allSections = EXAM_SECTIONS[exam];
   const visibleSections = useMemo(() => {
@@ -700,6 +703,7 @@ export const ExamSectionPracticeView: React.FC<ExamSectionPracticeViewProps> = (
           onDeleteTemplate={onDeleteTemplate}
           onAddTraces={onAddTraces}
           onReportFlag={onReportFlag}
+          onLogGrammarMistake={onLogGrammarMistake}
         />
       ) : activeTask?.kind === 'speaking_studio' ? (
         <SpeakingLabView
@@ -714,6 +718,7 @@ export const ExamSectionPracticeView: React.FC<ExamSectionPracticeViewProps> = (
           onDeleteTemplate={onDeleteTemplate}
           onSaveSpokenLog={onSaveSpokenLog}
           onAddTraces={onAddTraces}
+          onLogGrammarMistake={onLogGrammarMistake}
         />
       ) : taskQuestions.length === 0 ? (
         <div className="rounded-md border border-stone-300 bg-white p-8 text-center text-xs text-stone-600">

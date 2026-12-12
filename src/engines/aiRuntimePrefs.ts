@@ -4,7 +4,7 @@
  * - Optional BYOK (Bring Your Own Key) — kept strictly in RAM (NEVER written to localStorage or server DB!)
  */
 export type LocalCliChoice = '' | 'claude' | 'codex' | 'agy';
-export type ByokProviderChoice = '' | 'openai' | 'anthropic' | 'gemini' | 'groq';
+export type ByokProviderChoice = '' | 'openai' | 'anthropic' | 'gemini' | 'deepseek' | 'groq';
 
 export interface AiRuntimePrefs {
   localCli: LocalCliChoice;

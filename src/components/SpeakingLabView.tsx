@@ -51,6 +51,11 @@ import {
 import { pick, speakEnglish } from '../i18n/translations';
 import { AudioPlayerBar } from './AudioPlayerBar';
 import { RoleBadge } from './RoleBadge';
+import { WritingDiffView } from './WritingDiffView';
+import {
+  classifyGrammarCategory,
+  type GrammarMistakeEntry,
+} from '../engines/grammarMistakeLog';
 
 interface SpeakingLabViewProps {
   lang: Lang;
@@ -68,6 +73,7 @@ interface SpeakingLabViewProps {
   onDeleteTemplate: (id: string) => void;
   onSaveSpokenLog: (prompt: string, transcript: string) => void;
   onAddTraces: (traces: GatewayTraceEvent[]) => void;
+  onLogGrammarMistake?: (entry: GrammarMistakeEntry) => void;
 }
 
 interface LiveSpeakingFeedback {
@@ -165,6 +171,7 @@ export const SpeakingLabView: React.FC<SpeakingLabViewProps> = ({
   onSaveTemplate,
   onDeleteTemplate,
   onSaveSpokenLog,
+  onLogGrammarMistake,
 }) => {
   const basePrompts = PROMPTS_BY_EXAM[policy.exam] ?? PROMPTS_BY_EXAM.toefl2026;
   const [aiSpeakingPrompts, setAiSpeakingPrompts] = useState<typeof basePrompts>([]);
@@ -600,6 +607,20 @@ export const SpeakingLabView: React.FC<SpeakingLabViewProps> = ({
             modelUsed: json.modelUsed,
             latencyMs: json.latencyMs,
           });
+          if (onLogGrammarMistake && json.feedback.upgradedAnswer) {
+            onLogGrammarMistake({
+              id: `sp_err_${Date.now()}`,
+              exam: policy.exam,
+              skill: 'speaking',
+              category: classifyGrammarCategory(
+                `${json.feedback.improvementNote} ${spokenText} ${json.feedback.upgradedAnswer}`
+              ),
+              original: spokenText.slice(0, 260),
+              corrected: json.feedback.upgradedAnswer.slice(0, 280),
+              reason: json.feedback.improvementNote,
+              createdAt: new Date().toLocaleTimeString('en-GB', { hour12: false }),
+            });
+          }
           return;
         }
       }
@@ -1147,7 +1168,17 @@ export const SpeakingLabView: React.FC<SpeakingLabViewProps> = ({
                     </button>
                   </div>
                 </div>
-                <p className="exam-serif text-sm text-stone-800">“{aiFeedback.upgradedAnswer}”</p>
+                <div className="rounded border border-stone-200 bg-[#FAF9F6] p-3">
+                  <div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-stone-500">
+                    {lang === 'ko'
+                      ? '내 발화 vs AI 교정 인라인 문법 Diff (빨강 삭제 → 초록 교정 · 실수 노트 자동 저장)'
+                      : 'Spoken Grammar Diff (Removed → Upgraded · Auto-Logged)'}
+                  </div>
+                  <WritingDiffView
+                    original={combinedLiveText || transcript}
+                    upgraded={aiFeedback.upgradedAnswer}
+                  />
+                </div>
                 <AudioPlayerBar
                   lang={lang}
                   text={aiFeedback.upgradedAnswer}

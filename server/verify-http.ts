@@ -291,7 +291,28 @@ async function runHttpIntegrationTests() {
     assert.ok((validSrcJson.questions?.find((q) => q.section === 'listening')?.audioScript?.length ?? 0) > 25);
     console.log('  [PASS] POST /api/v1/open-content/from-source converts user text into 4-skill CBT exam set');
 
-    console.log('\nAll 12 BandOn HTTP Integration Tests PASSED.');
+    // 13. Real-Time High-Scoring (C1/C2) Exam Vocabulary Recommender Agent
+    const vocabRes = await fetch(`${base}/api/v1/open-content/recommend-vocab`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        exam: 'ielts',
+        weakTopics: ['Urban sustainability', 'Education equity'],
+        basicWordsUsed: ['important', 'big', 'problem'],
+        lang: 'ko',
+      }),
+    });
+    assert.equal(vocabRes.status, 200);
+    const vocabJson = (await vocabRes.json()) as {
+      ok: boolean;
+      items?: { word: string; replacesBasic: string; bandBoostLabel: string }[];
+    };
+    assert.equal(vocabJson.ok, true);
+    assert.ok((vocabJson.items?.length ?? 0) >= 3);
+    assert.ok(Boolean(vocabJson.items?.[0]?.word));
+    console.log('  [PASS] POST /api/v1/open-content/recommend-vocab returns high-scoring C1/C2 exam vocab');
+
+    console.log('\nAll 13 BandOn HTTP Integration Tests PASSED.');
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }

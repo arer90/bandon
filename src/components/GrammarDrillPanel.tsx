@@ -13,10 +13,22 @@ import { pick } from '../i18n/translations';
 interface GrammarDrillPanelProps {
   lang: Lang;
   selectedModel: 'qwen3:8b' | 'gpt-oss:20b';
+  recommendedCategory?: GrammarCategoryId | null;
+  weaknessReason?: string | null;
 }
 
-export const GrammarDrillPanel: React.FC<GrammarDrillPanelProps> = ({ lang, selectedModel }) => {
-  const [selectedCat, setSelectedCat] = useState<'ALL' | GrammarCategoryId>('ALL');
+export const GrammarDrillPanel: React.FC<GrammarDrillPanelProps> = ({
+  lang,
+  selectedModel,
+  recommendedCategory = null,
+  weaknessReason = null,
+}) => {
+  const [selectedCat, setSelectedCat] = useState<'ALL' | GrammarCategoryId>(
+    recommendedCategory ?? 'ALL'
+  );
+  React.useEffect(() => {
+    if (recommendedCategory) setSelectedCat(recommendedCategory);
+  }, [recommendedCategory]);
   const [aiQuestions, setAiQuestions] = useState<GrammarQuestionItem[]>([]);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [generating, setGenerating] = useState(false);
@@ -87,9 +99,16 @@ export const GrammarDrillPanel: React.FC<GrammarDrillPanelProps> = ({ lang, sele
         <div>
           <h3 className="text-sm font-bold text-stone-900">
             {lang === 'ko'
-              ? `시험 빈출 핵심 문법 10종 실전 문제집 (${visibleQuestions.length}문항 · 정답 ${correctCount}/${answeredCount})`
-              : `Top-10 Exam Grammar Practice Lab (${visibleQuestions.length} Items · ${correctCount}/${answeredCount})`}
+              ? `핵심 문법 10종 맞춤 교정 (${visibleQuestions.length}문항 · 정답 ${correctCount}/${answeredCount})`
+              : `Targeted Top-10 Grammar (${visibleQuestions.length}Q · ${correctCount}/${answeredCount})`}
           </h3>
+          {recommendedCategory && weaknessReason && (
+            <p className="mt-1 text-[11px] font-medium text-[#1B365D]">
+              {lang === 'ko'
+                ? `내 오답 기반 우선 추천: ${weaknessReason}`
+                : `Prioritized from your misses: ${weaknessReason}`}
+            </p>
+          )}
           <p className="mt-0.5 text-xs text-stone-600">
             {lang === 'ko'
               ? 'TOEFL · IELTS · GRE Writing/Reading에서 가장 많이 감점되는 핵심 문법 10종을 집중 연습하고 AI로 새 문제를 무한 생성하세요.'

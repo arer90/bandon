@@ -19,7 +19,7 @@ import {
   type LocalCliProvider,
 } from './localCliBridge';
 
-export type ByokProvider = 'openai' | 'anthropic' | 'gemini' | 'groq';
+export type ByokProvider = 'openai' | 'anthropic' | 'gemini' | 'deepseek' | 'groq';
 export interface ByokCredentials {
   provider: ByokProvider;
   apiKey: string;
@@ -73,12 +73,19 @@ export async function callByokLlmJson(params: {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 30_000);
   try {
-    if (provider === 'openai' || provider === 'groq') {
+    if (provider === 'openai' || provider === 'groq' || provider === 'deepseek') {
       const endpoint =
         provider === 'groq'
           ? 'https://api.groq.com/openai/v1/chat/completions'
-          : 'https://api.openai.com/v1/chat/completions';
-      const model = provider === 'groq' ? 'llama-3.3-70b-versatile' : 'gpt-4o-mini';
+          : provider === 'deepseek'
+            ? 'https://api.deepseek.com/chat/completions'
+            : 'https://api.openai.com/openai/v1/chat/completions'.replace('/openai/v1', '/v1');
+      const model =
+        provider === 'groq'
+          ? 'openai/gpt-oss-20b'
+          : provider === 'deepseek'
+            ? 'deepseek-chat'
+            : 'gpt-4o-mini';
       const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
@@ -177,16 +184,18 @@ export async function callCloudFreeLlmJson(params: {
 }> {
   const errors: string[] = [];
 
-  // 1) Groq Free Tier (OpenAI-compatible — prioritize openai/gpt-oss-20b with strict JSON mode)
+  // 1) Groq Free Tier (OpenAI-compatible — Fast AI uses 20B, Deep AI uses 120B reasoning!)
   const groqKey = process.env.GROQ_API_KEY?.trim();
   if (groqKey) {
     const customGroq = process.env.GROQ_MODEL?.trim();
+    const isDeepMode = params.modelAlias === 'gpt-oss:20b';
     const groqCandidates = Array.from(
       new Set(
         [
           customGroq,
-          'openai/gpt-oss-20b',
-          'openai/gpt-oss-120b',
+          ...(isDeepMode
+            ? ['openai/gpt-oss-120b', 'openai/gpt-oss-20b']
+            : ['openai/gpt-oss-20b', 'openai/gpt-oss-120b']),
           'llama-3.1-8b-instant',
           'llama-3.3-70b-versatile',
         ].filter(Boolean) as string[]
