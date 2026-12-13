@@ -141,16 +141,13 @@ export const MockExamView: React.FC<MockExamViewProps> = ({
     };
   }, [phase, idx]);
 
+  const isOpenItem = (q: ExamQuestion) =>
+    q.correctAnswer === 'WRITING_COMPLETED' || q.correctAnswer === 'SPEAKING_COMPLETED' ||
+    q.section === 'awa' || q.section === 'speaking' || (q.section === 'writing' && q.format !== 'build_sentence');
+  const isOpenRecord = (r: AttemptRecord) => Boolean(mockItems.find(q=>q.id===r.itemId&&isOpenItem(q)));
   const evaluateMockResponse = (q: ExamQuestion, rawVal: string): boolean => {
     const trimmed = rawVal.trim();
-    if (q.correctAnswer === 'WRITING_COMPLETED' || q.section === 'writing' || q.section === 'awa') {
-      const words = trimmed ? trimmed.split(/\s+/).length : 0;
-      return words >= 40;
-    }
-    if (q.correctAnswer === 'SPEAKING_COMPLETED' || q.section === 'speaking') {
-      const words = trimmed ? trimmed.split(/\s+/).length : 0;
-      return words >= 20;
-    }
+    if (isOpenItem(q)) return false;
     if (q.format === 'short_answer') return isShortAnswerMatch(trimmed, q);
     return trimmed.toLowerCase() === q.correctAnswer.trim().toLowerCase();
   };
@@ -180,7 +177,7 @@ export const MockExamView: React.FC<MockExamViewProps> = ({
     });
     setReportRecords(records);
     setPhase('report');
-    onCompleteMock(records);
+    onCompleteMock(records.filter(r=>!isOpenRecord(r)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, remainSec]);
 
@@ -224,7 +221,7 @@ export const MockExamView: React.FC<MockExamViewProps> = ({
         format: 'short_answer',
         paceSec: 600,
         patternTag: 'gre_full_cbt_awa',
-        patternLabel: { ko: '풀렝스 CBT · AWA Issue 에세이', en: 'Full-Length CBT · AWA Issue' },
+        patternLabel: { ko: '체험 CBT · AWA Issue 에세이', en: 'Short Preview CBT · AWA Issue' },
         subType: 'Official-Style Full CBT · AWA',
         title: 'GRE Issue Task · Public Research Allocation',
         passage:
@@ -246,7 +243,7 @@ export const MockExamView: React.FC<MockExamViewProps> = ({
           format: 'short_answer',
           paceSec: 420,
           patternTag: `${exam}_full_cbt_wr`,
-          patternLabel: { ko: '풀렝스 CBT · Writing', en: 'Full-Length CBT · Writing' },
+          patternLabel: { ko: '체험 CBT · Writing', en: 'Short Preview CBT · Writing' },
           subType: 'Official-Style Full CBT · WR',
           title: 'Academic Discussion · AI Tutors vs. Seminar Office Hours',
           passage:
@@ -266,7 +263,7 @@ export const MockExamView: React.FC<MockExamViewProps> = ({
           format: 'short_answer',
           paceSec: 120,
           patternTag: `${exam}_full_cbt_sp`,
-          patternLabel: { ko: '풀렝스 CBT · Speaking', en: 'Full-Length CBT · Speaking' },
+          patternLabel: { ko: '체험 CBT · Speaking', en: 'Short Preview CBT · Speaking' },
           subType: 'Official-Style Full CBT · SP',
           title: 'Virtual Interview · Hybrid Work & Urban Transit',
           audioScript:
@@ -288,8 +285,8 @@ export const MockExamView: React.FC<MockExamViewProps> = ({
       exam,
       setNumber: 99,
       title: {
-        ko: `${exam.toUpperCase()} 실전 풀렝스 CBT (${combined.length}문항 · 전 영역)`,
-        en: `${exam.toUpperCase()} Full-Length CBT (${combined.length}Q · All Skills)`,
+        ko: `${exam.toUpperCase()} 실전 체험 CBT (${combined.length}문항 · 전 영역)`,
+        en: `${exam.toUpperCase()} Short Preview CBT (${combined.length}Q · All Skills)`,
       },
       theme: {
         ko: '마크·검토 화면·형광펜·타이머 숨기기 지원 · 00:00 자동 제출',
@@ -481,7 +478,7 @@ export const MockExamView: React.FC<MockExamViewProps> = ({
       });
       setReportRecords(records);
       setPhase('report');
-      onCompleteMock(records);
+      onCompleteMock(records.filter(r=>!isOpenRecord(r)));
     } else {
       setIdx(nextIndex);
     }
@@ -497,17 +494,17 @@ export const MockExamView: React.FC<MockExamViewProps> = ({
           <div className="flex flex-wrap items-end justify-between gap-3 border-b border-stone-200 pb-4">
             <div>
               <div className="text-[11px] font-bold uppercase tracking-widest text-stone-500">
-                {exam.toUpperCase()} · 10 Full Timed CBT Mock Sets (Copyright-Safe Original)
+                {exam.toUpperCase()} · Short CBT Practice (Original Items)
               </div>
               <h2 className="mt-1 font-serif text-2xl font-bold text-stone-900">
                 {lang === 'ko'
-                  ? `${exam.toUpperCase()} 실전 모의고사 10세트`
-                  : `${exam.toUpperCase()} 10 Timed Mock Exam Sets`}
+                  ? `${exam.toUpperCase()} 유형 체험 모의`
+                  : `${exam.toUpperCase()} Short Practice Mocks`}
               </h2>
               <p className="mt-1 text-xs text-stone-600">
                 {lang === 'ko'
-                  ? '전 영역 통합 문항을 10개 세트로 구성했습니다. 풀이 중 힌트·정답이 숨겨지며, LC 음원은 진입 즉시 자동 재생됩니다.'
-                  : '10 complete multi-section CBT simulations. Strict exam mode with zero hints and instant neural LC audio.'}
+                  ? '같은 소규모 문항은행을 다른 순서로 풀어 보는 체험입니다. 정규 길이 시험이나 서로 다른 모의 세트가 아니에요.'
+                  : 'These short previews share an item bank in different orders. They are not independent full-length forms.'}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -517,7 +514,7 @@ export const MockExamView: React.FC<MockExamViewProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#1B365D] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#142947]"
               >
                 <Layers className="h-3.5 w-3.5" />
-                {lang === 'ko' ? '실전 풀렝스 CBT (30분)' : 'Full-Length CBT (30m)'}
+                {lang === 'ko' ? '실전 체험 CBT (30분)' : 'Short Preview CBT (30m)'}
               </button>
               <button
                 type="button"
@@ -765,17 +762,18 @@ export const MockExamView: React.FC<MockExamViewProps> = ({
   }
 
   if (phase === 'report') {
-    const score = reportRecords.filter((r) => r.correct).length;
-    const pct = Math.round((score / Math.max(1, reportRecords.length)) * 100);
+    const autoScored=reportRecords.filter(r=>!isOpenRecord(r));
+    const score = autoScored.filter((r) => r.correct).length;
+    const pct = autoScored.length?Math.round((score / autoScored.length) * 100):null;
     return (
       <section className="rounded-md border border-stone-300 bg-white p-6 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 pb-4">
           <div>
             <div className="text-xs font-bold uppercase tracking-widest text-stone-500">
-              Official-Style Score &amp; Root-Cause Report
+              BandOn Practice · Keyed Results
             </div>
             <h2 className="mt-1 font-serif text-2xl font-bold text-stone-900">
-              {pick(lang, selectedSet.title)} — {score} / {reportRecords.length} ({pct}%)
+              {pick(lang, selectedSet.title)} — {score} / {autoScored.length} {pct!==null?`(${pct}%)`:''}
             </h2>
           </div>
           <button
@@ -789,7 +787,8 @@ export const MockExamView: React.FC<MockExamViewProps> = ({
 
         <div className="mt-4 space-y-2.5">
           {reportRecords.map((r, i) => {
-            const cause = inferErrorCause(r, lang);
+            const open=isOpenRecord(r);
+            const cause = open?null:inferErrorCause(r, lang);
             return (
               <div
                 key={r.id}
@@ -802,8 +801,8 @@ export const MockExamView: React.FC<MockExamViewProps> = ({
                   <strong className="text-stone-900">{pick(lang, r.patternLabel)}</strong>
                   <div className="mt-0.5 text-stone-600">
                     {lang === 'ko' ? '내 답:' : 'Yours:'} <code>{r.userAnswer}</code> ·{' '}
-                    {lang === 'ko' ? '정답:' : 'Key:'} <code>{r.correctAnswer}</code> ·{' '}
-                    <span className="font-semibold text-[#1B365D]">{cause.tag}</span>
+                    {!open&&<>{lang === 'ko' ? '정답:' : 'Key:'} <code>{r.correctAnswer}</code> ·{' '}
+                    <span className="font-semibold text-[#1B365D]">{cause?.tag}</span></>}
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -812,12 +811,12 @@ export const MockExamView: React.FC<MockExamViewProps> = ({
                   </span>
                   <span
                     className={`rounded px-2 py-0.5 font-bold ${
-                      r.correct
+                      open?'bg-stone-100 text-stone-700':r.correct
                         ? 'bg-emerald-100 text-emerald-900'
                         : 'bg-rose-100 text-rose-900'
                     }`}
                   >
-                    {r.correct ? 'CORRECT' : 'MISSED'}
+                    {open?(lang==='ko'?'서술·말하기 미채점':'OPEN RESPONSE · NOT GRADED'):r.correct ? '+ CORRECT' : '− MISSED'}
                   </span>
                 </div>
               </div>

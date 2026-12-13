@@ -21,3 +21,6 @@ rust-core/target/
 **/__pycache__/
 *.pyc
 .venv/
+
+# Standalone preview output
+dist-offline/

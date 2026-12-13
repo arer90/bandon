@@ -10,6 +10,16 @@ export type ExamSection =
   | 'awa';
 
 export interface AttemptRecord {
+  toefl?: {
+    mode: 'exam' | 'coach' | 'retest';
+    result: 'scored' | 'ungraded' | 'skipped' | 'media-error';
+    correctionKeys?: string[];
+    transfer?: 'pass' | 'repeat' | 'not-observed';
+    transferTemplateId?: string;
+    sessionId?: string;
+    form?:'a'|'b';
+    transcriptConfirmed?:boolean;
+  };
   id: string;
   timestamp: string;
   source: 'diagnostic' | 'practice' | 'mock';

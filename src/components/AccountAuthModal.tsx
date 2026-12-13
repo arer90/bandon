@@ -1,19 +1,20 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
 import {
-  Check,
   Cloud,
   Crown,
   Download,
   ExternalLink,
   KeyRound,
   LogOut,
+  Mail,
   ShieldCheck,
   Terminal,
   Upload,
   User as UserIcon,
   X,
 } from 'lucide-react';
+import { ToeflPlans } from './ToeflPlans';
 import type { Lang } from '../types/bandon';
 import type { LocalLlmStatus } from '../engines/localLlm';
 import {
@@ -22,15 +23,10 @@ import {
   type ByokProviderChoice,
   type LocalCliChoice,
 } from '../engines/aiRuntimePrefs';
-import {
-  FREE_DAILY_AI_LIMIT,
-  getRemainingFreeAiCalls,
-  PLAN_FEATURE_COMPARISON,
-  type PlanTier,
-} from '../engines/planTier';
+import type { PlanTier } from '../engines/planTier';
 import {
   isSupabaseConfigured,
-  signInWithApple,
+  linkGoogleIdentity,
   signInWithEmailPassword,
   signInWithGoogle,
   signOutAccount,
@@ -41,13 +37,14 @@ interface AccountAuthModalProps {
   lang: Lang;
   open: boolean;
   initialTab?: 'account' | 'ai_engine' | 'plans';
-  planTier: PlanTier;
-  onChangePlanTier: (tier: PlanTier) => void;
+  planTier?: PlanTier;
+  onChangePlanTier?: (tier: PlanTier) => void;
   onClose: () => void;
   user: User | null;
   syncStatus: string | null;
   localLlmStatus: LocalLlmStatus | null;
   onSyncNow: () => void;
+  onWithdrawBenchmark?:()=>void;
   onExportBackup: () => void;
   onImportBackup: (jsonText: string) => void;
   onUserChanged: (user: User | null) => void;
@@ -58,13 +55,12 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
   lang,
   open,
   initialTab = 'account',
-  planTier,
-  onChangePlanTier,
   onClose,
   user,
   syncStatus,
   localLlmStatus,
   onSyncNow,
+  onWithdrawBenchmark,
   onExportBackup,
   onImportBackup,
   onUserChanged,
@@ -73,12 +69,41 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
   const [tab, setTab] = useState<'account' | 'ai_engine' | 'plans'>(initialTab);
   const [copiedMcp, setCopiedMcp] = useState(false);
 
-  React.useEffect(() => {
-    if (open) setTab(initialTab);
-  }, [open, initialTab]);
+  const T=(ko:string,en:string)=>lang==='ko'?ko:en;
+  const panelRef=useRef<HTMLDivElement>(null);
+  const closeRef=useRef<HTMLButtonElement>(null);
+  const backupRef=useRef<HTMLInputElement>(null);
+  const onCloseRef=useRef(onClose);
+  onCloseRef.current=onClose;
+  useEffect(()=>{
+    if(!open)return;
+    setTab(initialTab);
+    setPassword('');
+    setAuthMsg(null);
+    setEmailMode(null);
+  },[open,initialTab]);
+  useEffect(()=>{
+    if(!open)return;
+    const previous=document.activeElement as HTMLElement|null;
+    closeRef.current?.focus();
+    const onKeyDown=(event:KeyboardEvent)=>{
+      if(event.key==='Escape'){event.preventDefault();onCloseRef.current();return;}
+      if(event.key!=='Tab'||!panelRef.current)return;
+      const controls=[...panelRef.current.querySelectorAll<HTMLElement>('a[href],button,input,select,textarea,[tabindex]:not([tabindex="-1"])')]
+        .filter(element=>!element.hasAttribute('disabled')&&element.getClientRects().length>0);
+      if(!controls.length){event.preventDefault();return;}
+      const active=document.activeElement;
+      const index=controls.indexOf(active as HTMLElement);
+      if(index===-1||(event.shiftKey&&index===0)||(!event.shiftKey&&index===controls.length-1)){
+        event.preventDefault();controls[event.shiftKey?controls.length-1:0].focus();
+      }
+    };
+    document.addEventListener('keydown',onKeyDown);
+    return ()=>{document.removeEventListener('keydown',onKeyDown);previous?.focus();};
+  },[open]);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [isSignUp, setIsSignUp] = useState(false);
+  const [emailMode,setEmailMode] = useState<'signin'|'signup'|null>(null);
   const [authMsg, setAuthMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -94,32 +119,63 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
   const availableClis = localLlmStatus?.localSubscriptionClis ?? [];
   const isCloud = Boolean(localLlmStatus?.isCloudDeployment);
 
+  const friendlyAuthError=(code?:string)=>({
+    email_not_confirmed:T('확인 메일을 연 뒤 다시 로그인해 주세요.','Open your verification email and sign in again.'),
+    invalid_credentials:T('이메일 또는 비밀번호를 확인해 주세요.','Check the email and password you entered.'),
+    provider_disabled:T('이 배포에서는 Google 로그인이 아직 설정되지 않았어요.','Google sign-in has not been configured for this deployment.'),
+    manual_linking_disabled:T('이 배포에서는 Google 계정 연결을 아직 켜지 않았어요.','Google identity linking is not enabled for this deployment.'),
+    identity_already_exists:T('다른 계정에 이미 연결된 Google 계정이에요. 기존 계정에 로그인해 주세요.','That Google identity is already linked to another account. Sign in to the existing account.'),
+    over_email_send_rate_limit:T('확인 메일 요청이 너무 잦아요. 잠시 뒤 다시 시도해 주세요.','Too many email requests. Try again later.'),
+    weak_password:T('더 길거나 복잡한 비밀번호를 입력해 주세요.','Choose a longer or stronger password.'),
+    network:T('계정 서비스에 연결하지 못했어요. 로컬 기록은 그대로입니다.','Could not reach the account service. Local records are unchanged.'),
+    not_configured:T('이 작업본은 게스트 모드로 실행 중이에요.','This build is currently running in guest mode.'),
+  } as Record<string,string>)[code??'']??T('계정 요청을 완료하지 못했어요. 잠시 뒤 다시 시도해 주세요.','The account request did not complete. Try again in a moment.');
+
   const handleEmailAuth = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email.trim() || password.length < 6) {
-      setAuthMsg(lang === 'ko' ? '이메일과 6자 이상 비밀번호를 입력해 주세요.' : 'Enter valid email and 6+ char password.');
+    if(!supaReady||busy||!emailMode)return;
+    const signup=emailMode==='signup';
+    if (!email.trim() || password.length < (signup?8:1)) {
+      setAuthMsg(signup?T('이메일과 8자 이상 비밀번호를 입력해 주세요.','Enter an email and a password with at least 8 characters.')
+        :T('이메일과 비밀번호를 입력해 주세요.','Enter your email and password.'));
       return;
     }
     setBusy(true);
     setAuthMsg(null);
-    const res = isSignUp
-      ? await signUpWithEmailPassword(email.trim(), password)
-      : await signInWithEmailPassword(email.trim(), password);
-    setBusy(false);
-    if (!res.ok) {
-      setAuthMsg(res.error ?? 'Authentication failed');
-      return;
-    }
-    if (res.user) onUserChanged(res.user);
-    setAuthMsg(
-      isSignUp
-        ? lang === 'ko'
-          ? '가입 완료! 이메일 확인이 필요하면 메일함을 확인해 주세요.'
-          : 'Account created! Check your inbox if email verification is enabled.'
-        : lang === 'ko'
-          ? '로그인되었습니다. 클라우드 학습 기록을 불러옵니다.'
-          : 'Signed in. Syncing cloud study state.'
-    );
+    try{
+      const res = signup
+        ? await signUpWithEmailPassword(email.trim(), password)
+        : await signInWithEmailPassword(email.trim(), password);
+      if (!res.ok) {setAuthMsg(friendlyAuthError(res.code));return;}
+      setPassword('');
+      if (res.user) onUserChanged(res.user);
+      setAuthMsg(res.needsEmailVerification
+        ? T('확인 메일을 열어 가입을 완료해 주세요. 현재 브라우저의 게스트 기록은 그대로입니다.','Open your verification email to finish signing up. Your local guest records are unchanged.')
+        : T('로그인했어요. 이 브라우저 기록을 옮기려면 아래의 기록 합치기를 선택해 주세요.','Signed in. Choose Merge records below to bring in your local study history.'));
+    }catch{setAuthMsg(friendlyAuthError('network'));}
+    finally{setBusy(false);}
+  };
+
+  const handleGoogle = async (link:boolean) => {
+    if (!supaReady||busy)return;
+    setBusy(true);setAuthMsg(null);
+    try {
+      const res=link?await linkGoogleIdentity():await signInWithGoogle();
+      if(!res.ok)setAuthMsg(friendlyAuthError(res.code));
+      else setAuthMsg(T('Google 인증으로 이동합니다. 기록은 자동으로 전송되지 않아요.','Continuing to Google. Your study records are not sent automatically.'));
+    }catch{setAuthMsg(friendlyAuthError('network'));}
+    finally{setBusy(false);}
+  };
+
+  const handleSignOut = async()=>{
+    if(busy)return;
+    setBusy(true);setAuthMsg(null);
+    try{
+      if(await signOutAccount()){
+        onUserChanged(null);
+        setAuthMsg(T('이 브라우저에서 로그아웃했어요. 저장된 기록은 지우지 않았어요.','Signed out in this browser. Your saved records were not deleted.'));
+      }else setAuthMsg(friendlyAuthError('network'));
+    }finally{setBusy(false);}
   };
 
   const handleSaveAiPrefs = () => {
@@ -139,15 +195,15 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <div className="w-full max-w-lg rounded-lg border border-stone-300 bg-white shadow-xl">
+      <div ref={panelRef} role="dialog" aria-modal="true" aria-labelledby="account-auth-title" className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-xl border border-stone-300 bg-white shadow-xl">
         <div className="flex items-center justify-between border-b border-stone-200 px-5 py-3.5">
           <div className="flex items-center gap-2">
             <UserIcon className="h-4 w-4 text-[#1B365D]" />
-            <h2 className="text-sm font-bold text-stone-900">
+            <h2 id="account-auth-title" className="text-base font-bold text-stone-900">
               {lang === 'ko' ? '계정 동기화 & AI 엔진 설정' : 'Account Sync & AI Engine'}
             </h2>
           </div>
-          <button type="button" onClick={onClose} className="rounded p-1 text-stone-500 hover:bg-stone-100">
+          <button ref={closeRef} aria-label={T('닫기','Close')} type="button" onClick={onClose} className="rounded p-1 text-stone-500 hover:bg-stone-100">
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -157,6 +213,7 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
           <button
             type="button"
             onClick={() => setTab('account')}
+            aria-pressed={tab==='account'}
             className={`border-b-2 px-3 py-2 ${
               tab === 'account'
                 ? 'border-[#1B365D] text-[#1B365D]'
@@ -171,6 +228,7 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
           <button
             type="button"
             onClick={() => setTab('plans')}
+            aria-pressed={tab==='plans'}
             className={`border-b-2 px-3 py-2 ${
               tab === 'plans'
                 ? 'border-[#1B365D] text-[#1B365D]'
@@ -185,6 +243,7 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
           <button
             type="button"
             onClick={() => setTab('ai_engine')}
+            aria-pressed={tab==='ai_engine'}
             className={`border-b-2 px-3 py-2 ${
               tab === 'ai_engine'
                 ? 'border-[#1B365D] text-[#1B365D]'
@@ -200,321 +259,114 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
 
         <div className="space-y-4 p-5 text-xs">
           {tab === 'plans' ? (
-            <div className="space-y-4">
-              <div className="grid gap-3 sm:grid-cols-2">
-                {/* FREE PLAN CARD */}
-                <div
-                  className={`flex flex-col justify-between rounded-xl border p-4 ${
-                    planTier === 'free'
-                      ? 'border-[#1B365D] bg-[#EFF4FA]/40 ring-1 ring-[#1B365D]/30'
-                      : 'border-stone-200 bg-white'
-                  }`}
-                >
-                  <div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold uppercase tracking-wider text-stone-500">
-                        Free
-                      </span>
-                      {planTier === 'free' && (
-                        <span className="rounded-full bg-[#1B365D] px-2 py-0.5 text-[10px] font-bold text-white">
-                          {lang === 'ko' ? '현재 플랜' : 'Current'}
-                        </span>
-                      )}
-                    </div>
-                    <div className="mt-1 font-serif text-2xl font-bold text-stone-900">
-                      {lang === 'ko' ? '₩0' : '$0'}
-                      <span className="ml-1 font-sans text-xs font-normal text-stone-500">
-                        / {lang === 'ko' ? '평생 무료' : 'forever'}
-                      </span>
-                    </div>
-                    <p className="mt-1.5 text-[11px] leading-relaxed text-stone-600">
-                      {lang === 'ko'
-                        ? `3개 시험 핵심 학습, 기본 모의 10세트, 개인화 FSRS 단어장, 일일 AI ${FREE_DAILY_AI_LIMIT}회 무료 제공`
-                        : `All 3 exams, 10 built-in mocks, adaptive FSRS vocab, and ${FREE_DAILY_AI_LIMIT} free AI calls/day.`}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={planTier === 'free'}
-                    onClick={() => onChangePlanTier('free')}
-                    className="mt-3 w-full rounded-lg border border-stone-300 bg-white py-2 text-xs font-semibold text-stone-800 hover:bg-stone-50 disabled:opacity-50"
-                  >
-                    {planTier === 'free'
-                      ? lang === 'ko'
-                        ? '무료 플랜 사용 중'
-                        : 'Active Free Plan'
-                      : lang === 'ko'
-                        ? '무료 플랜으로 전환'
-                        : 'Switch to Free'}
-                  </button>
-                </div>
-
-                {/* PRO PLAN CARD */}
-                <div
-                  className={`flex flex-col justify-between rounded-xl border p-4 ${
-                    planTier === 'pro'
-                      ? 'border-[#1B365D] bg-[#1B365D] text-white'
-                      : 'border-stone-300 bg-[#FAF9F6]'
-                  }`}
-                >
-                  <div>
-                    <div className="flex items-center justify-between">
-                      <span
-                        className={`inline-flex items-center gap-1 text-xs font-bold uppercase tracking-wider ${
-                          planTier === 'pro' ? 'text-amber-300' : 'text-[#1B365D]'
-                        }`}
-                      >
-                        <Crown className="h-3.5 w-3.5" />
-                        BandOn Pro
-                      </span>
-                      {planTier === 'pro' && (
-                        <span className="rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-bold text-stone-950">
-                          {lang === 'ko' ? 'PRO 활성' : 'PRO ACTIVE'}
-                        </span>
-                      )}
-                    </div>
-                    <div
-                      className={`mt-1 font-serif text-2xl font-bold ${
-                        planTier === 'pro' ? 'text-white' : 'text-stone-900'
-                      }`}
-                    >
-                      {lang === 'ko' ? '₩14,900' : '$12'}
-                      <span
-                        className={`ml-1 font-sans text-xs font-normal ${
-                          planTier === 'pro' ? 'text-white/75' : 'text-stone-500'
-                        }`}
-                      >
-                        / {lang === 'ko' ? '월' : 'month'}
-                      </span>
-                    </div>
-                    <p
-                      className={`mt-1.5 text-[11px] leading-relaxed ${
-                        planTier === 'pro' ? 'text-white/85' : 'text-stone-600'
-                      }`}
-                    >
-                      {lang === 'ko'
-                        ? '무제한 AI 전 영역 모의고사·내 자료 시험 변환·심층 120B AI·Whisper 정밀 음향 분석·클라우드 동기화'
-                        : 'Unlimited All-Skills AI Mocks, Material Converter, Deep 120B AI, Whisper Acoustic STT & Cloud Sync.'}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onChangePlanTier(planTier === 'pro' ? 'free' : 'pro')}
-                    className={`mt-3 w-full rounded-lg py-2 text-xs font-semibold transition ${
-                      planTier === 'pro'
-                        ? 'bg-white text-[#1B365D] hover:bg-stone-100'
-                        : 'bg-[#1B365D] text-white hover:bg-[#142947]'
-                    }`}
-                  >
-                    {planTier === 'pro'
-                      ? lang === 'ko'
-                        ? 'Pro 체험 사용 중 (클릭 시 Free 전환)'
-                        : 'Pro Active (Switch to Free)'
-                      : lang === 'ko'
-                        ? 'Pro 7일 무료 체험 즉시 활성화'
-                        : 'Activate 7-Day Pro Preview'}
-                  </button>
-                </div>
-              </div>
-
-              {/* Current Daily Quota Pill */}
-              <div className="flex items-center justify-between rounded-lg border border-stone-200 bg-stone-50 px-3.5 py-2 text-[11px]">
-                <span className="font-semibold text-stone-700">
-                  {lang === 'ko' ? '오늘의 AI 생성·첨삭 잔여 한도' : 'Today’s AI Generation & Grading Quota'}
-                </span>
-                <span className="font-mono font-bold text-[#1B365D]">
-                  {(() => {
-                    const rem = getRemainingFreeAiCalls(planTier);
-                    return rem === 'unlimited'
-                      ? lang === 'ko'
-                        ? '무제한 (Pro)'
-                        : 'Unlimited (Pro)'
-                      : `${rem} / ${FREE_DAILY_AI_LIMIT}`;
-                  })()}
-                </span>
-              </div>
-
-              {/* Clean Feature Comparison Table */}
-              <div className="overflow-hidden rounded-lg border border-stone-200">
-                <table className="w-full text-left text-[11px]">
-                  <thead className="bg-stone-50 text-stone-600">
-                    <tr>
-                      <th className="px-3 py-2 font-semibold">{lang === 'ko' ? '기능' : 'Feature'}</th>
-                      <th className="px-3 py-2 font-semibold">Free</th>
-                      <th className="px-3 py-2 font-semibold text-[#1B365D]">Pro</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-stone-200 bg-white">
-                    {PLAN_FEATURE_COMPARISON.map((row) => (
-                      <tr key={row.featureEn}>
-                        <td className="px-3 py-2 font-medium text-stone-800">
-                          {lang === 'ko' ? row.featureKo : row.featureEn}
-                        </td>
-                        <td className="px-3 py-2 text-stone-600">
-                          {lang === 'ko' ? row.freeKo : row.freeEn}
-                        </td>
-                        <td className="px-3 py-2 font-semibold text-[#1B365D]">
-                          <span className="inline-flex items-center gap-1">
-                            <Check className="h-3 w-3 text-emerald-600" />
-                            {lang === 'ko' ? row.proKo : row.proEn}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+            <ToeflPlans lang={lang} compact isSignedIn={Boolean(user)} onAccount={()=>setTab('account')} />
           ) : tab === 'account' ? (
             <>
               {user ? (
-                <div className="space-y-3 rounded border border-emerald-200 bg-emerald-50/70 p-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <div className="font-bold text-emerald-950">{user.email}</div>
-                      <div className="mt-0.5 text-[11px] text-emerald-800">
-                        {syncStatus || (lang === 'ko' ? '클라우드 자동 동기화 활성' : 'Cloud auto-sync active')}
+                <>
+                  <div className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/70 p-4">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-bold text-emerald-950">{T('연결된 계정','Connected account')}</div>
+                        <div className="mt-1 break-all text-sm font-semibold text-emerald-950">{user.email??T('이메일 정보 없음','Email unavailable')}</div>
+                        <div className="mt-1 text-[11px] text-emerald-800">
+                          {user.identities?.some(i=>i.provider==='google')?T('Google 연결됨','Google linked')
+                            :user.identities?.some(i=>i.provider==='email')?T('이메일 로그인 사용 중','Email sign-in enabled')
+                            :T('사용자 인증됨','Account authenticated')}
+                        </div>
                       </div>
+                      <button type="button" disabled={busy} onClick={()=>void handleSignOut()}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-stone-300 bg-white px-2.5 py-1.5 font-semibold text-stone-700 hover:bg-stone-50 disabled:opacity-50">
+                        <LogOut className="h-3.5 w-3.5" />{T('로그아웃','Sign out')}
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await signOutAccount();
-                        onUserChanged(null);
-                      }}
-                      className="inline-flex items-center gap-1 rounded border border-stone-300 bg-white px-2.5 py-1.5 font-semibold text-stone-700 hover:bg-stone-50"
-                    >
-                      <LogOut className="h-3.5 w-3.5" />
-                      {lang === 'ko' ? '로그아웃' : 'Sign Out'}
+                    <p className="leading-relaxed text-emerald-950">{T('로그인만으로 게스트 기록을 전송하지 않아요. 원할 때 이 브라우저와 계정의 기록을 합치세요. 녹음 원본은 보내지 않아요.','Sign-in alone does not upload guest records. Merge the browser and account when you’re ready. Original recordings are not sent.')}</p>
+                    <button type="button" onClick={onSyncNow}
+                      className="w-full rounded-lg bg-[#1B365D] px-3 py-2 font-semibold text-white hover:bg-[#142947]">
+                      {T('브라우저와 계정 기록 합치기','Merge Browser and Account Records')}
+                    </button>
+                    {syncStatus&&<div role="status" className="text-[11px] text-emerald-900">{syncStatus}</div>}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    {supaReady&&Boolean(user.identities?.length)&&!user.identities?.some(i=>i.provider==='google')&&
+                      <button type="button" disabled={busy} onClick={()=>void handleGoogle(true)} className="rounded-md border border-stone-300 bg-white px-3 py-1.5 font-semibold text-stone-800 disabled:opacity-50">
+                        {T('이 계정에 Google 연결','Link Google to this account')}
+                      </button>}
+                    {onWithdrawBenchmark&&<button type="button" className="text-xs underline text-stone-600" onClick={onWithdrawBenchmark}>{T('사용자 평균 통계 참여 철회','Withdraw benchmark contribution')}</button>}
+                  </div>
+                </>
+              ) : (
+                <section className="space-y-3 rounded-xl border border-stone-200 bg-[#FAF9F6] p-4">
+                  <div>
+                    <h3 className="font-semibold text-stone-900">{T('게스트로 이용 중입니다.','You’re using guest mode.')}</h3>
+                    <p className="mt-1.5 leading-relaxed text-stone-700">{supaReady
+                      ?T('다른 기기에서도 이어 공부하려면 로그인하세요. 로그인 후에 이 브라우저 기록을 합칠지 직접 고를 수 있어요.','Sign in to continue on other devices. You choose whether to merge this browser’s records after signing in.')
+                      :T('현재 기록과 템플릿은 이 브라우저에 저장돼요. 이 작업본은 계정 서비스가 연결되지 않아 로그인 대신 JSON 백업을 사용할 수 있어요.','Your records and templates stay in this browser. An account service is not connected here; you can still use JSON backups.')}</p>
+                  </div>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <button type="button" disabled={!supaReady||busy} onClick={()=>void handleGoogle(false)}
+                      className="inline-flex min-h-9 items-center justify-center gap-2 rounded-lg border border-stone-300 bg-white px-2 font-semibold text-stone-800 hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-50">
+                      <strong aria-hidden="true" className="text-[#1B365D]">G</strong>{T('Google로 계속하기','Continue with Google')}
+                    </button>
+                    <button type="button" disabled={!supaReady||busy} aria-expanded={Boolean(emailMode)} onClick={()=>{setEmailMode(emailMode?null:'signin');setAuthMsg(null);}}
+                      className="inline-flex min-h-9 items-center justify-center gap-2 rounded-lg border border-stone-300 bg-white px-2 font-semibold text-stone-800 hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-50">
+                      <Mail className="h-3.5 w-3.5"/>{T('이메일로 계속하기','Continue with email')}
                     </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={onSyncNow}
-                    className="w-full rounded bg-[#1B365D] py-2 font-semibold text-white hover:bg-[#142947]"
-                  >
-                    {lang === 'ko' ? '지금 클라우드와 동기화' : 'Sync With Cloud Now'}
-                  </button>
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {!supaReady && (
-                    <div className="rounded border border-stone-200 bg-[#FAF9F6] p-3 text-[11px] leading-relaxed text-stone-700">
-                      {lang === 'ko'
-                        ? '현재 공개 체험 버전에서는 로그인 없이도 모든 학습 기록·FSRS 단어장·개인 템플릿이 이 브라우저에 자동 저장되며, 아래에서 백업 파일로 언제든 옮길 수 있습니다.'
-                        : 'In this public preview, your study history, FSRS deck, and templates save automatically in this browser—and you can transfer them anytime via JSON backup below.'}
-                    </div>
-                  )}
-
-                  {supaReady && (
-                    <>
-                      <div className="grid gap-2 sm:grid-cols-2">
-                        <button
-                          type="button"
-                          onClick={() => void signInWithGoogle()}
-                          className="rounded border border-stone-300 bg-white py-2 font-bold text-stone-900 hover:bg-stone-50"
-                        >
-                          {lang === 'ko' ? 'G Google로 계속하기' : 'Continue with Google'}
+                  {supaReady&&emailMode&&(
+                    <form onSubmit={handleEmailAuth} className="space-y-2.5 rounded-lg border border-stone-200 bg-white p-3">
+                      <label className="block space-y-1">
+                        <span className="font-semibold text-stone-800">{T('이메일 주소','Email address')}</span>
+                        <input type="email" required value={email} onChange={e=>setEmail(e.target.value)} placeholder="name@example.com" autoComplete="email"
+                          className="w-full rounded-md border border-stone-300 px-3 py-2 text-xs"/>
+                      </label>
+                      <label className="block space-y-1">
+                        <span className="font-semibold text-stone-800">{T('비밀번호','Password')}</span>
+                        <input type="password" required value={password} onChange={e=>setPassword(e.target.value)}
+                          minLength={emailMode==='signup'?8:undefined} autoComplete={emailMode==='signup'?'new-password':'current-password'}
+                          className="w-full rounded-md border border-stone-300 px-3 py-2 text-xs"/>
+                      </label>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <button type="button" disabled={busy} onClick={()=>{setEmailMode(emailMode==='signup'?'signin':'signup');setPassword('');setAuthMsg(null);}}
+                          className="text-[11px] font-semibold text-[#1B365D] underline">
+                          {emailMode==='signup'?T('이미 계정이 있나요? 로그인','Already have an account? Sign in'):T('처음인가요? 이메일 회원가입','New here? Sign up with email')}
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => void signInWithApple()}
-                          className="rounded bg-stone-900 py-2 font-bold text-white hover:bg-stone-800"
-                        >
-                          {lang === 'ko' ? ' Apple로 계속하기' : 'Continue with Apple'}
+                        <button type="submit" disabled={busy} className="rounded-md bg-[#1B365D] px-4 py-1.5 font-semibold text-white disabled:opacity-40">
+                          {busy?T('확인 중…','Checking…'):emailMode==='signup'?T('이메일로 가입','Sign up with email'):T('이메일 로그인','Sign in with email')}
                         </button>
                       </div>
-
-                      <div className="text-center text-[11px] text-stone-400">
-                        {lang === 'ko' ? '또는 이메일로 로그인 / 회원가입' : 'or Sign In / Sign Up with Email'}
-                      </div>
-                      <form onSubmit={handleEmailAuth} className="space-y-2">
-                        <input
-                          type="email"
-                          required
-                          value={email}
-                          onChange={(e) => setEmail(e.target.value)}
-                          placeholder="name@example.com"
-                          className="w-full rounded border border-stone-300 px-3 py-2 text-xs"
-                        />
-                        <input
-                          type="password"
-                          required
-                          value={password}
-                          onChange={(e) => setPassword(e.target.value)}
-                          placeholder={lang === 'ko' ? '비밀번호 (6자 이상)' : 'Password (6+ chars)'}
-                          className="w-full rounded border border-stone-300 px-3 py-2 text-xs"
-                        />
-                        <div className="flex items-center justify-between gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setIsSignUp((v) => !v)}
-                            className="text-[11px] font-semibold text-[#1B365D] underline"
-                          >
-                            {isSignUp
-                              ? lang === 'ko'
-                                ? '이미 계정이 있나요? 로그인'
-                                : 'Have an account? Sign In'
-                              : lang === 'ko'
-                                ? '처음이신가요? 이메일 회원가입'
-                                : 'New here? Sign Up with Email'}
-                          </button>
-                          <button
-                            type="submit"
-                            disabled={busy}
-                            className="rounded bg-[#1B365D] px-4 py-1.5 font-semibold text-white disabled:opacity-40"
-                          >
-                            {isSignUp
-                              ? lang === 'ko'
-                                ? '이메일 가입하기'
-                                : 'Sign Up'
-                              : lang === 'ko'
-                                ? '이메일 로그인'
-                                : 'Sign In'}
-                          </button>
-                        </div>
-                      </form>
-                    </>
+                    </form>
                   )}
-
-                  {authMsg && (
-                    <div className="rounded border border-amber-200 bg-amber-50 p-2.5 text-[11px] text-amber-950">
-                      {authMsg}
-                    </div>
-                  )}
-                </div>
+                </section>
               )}
+              {authMsg&&<div role="status" className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-950">{authMsg}</div>}
 
-              {/* Instant Local JSON Backup / Restore (Works Offline & Without Supabase!) */}
-              <div className="border-t border-stone-200 pt-3">
-                <div className="mb-2 font-bold text-stone-800">
-                  {lang === 'ko' ? '로컬 학습 기록 백업 / 복원 (JSON)' : 'Local Study Backup / Restore (JSON)'}
-                </div>
+              <section className="border-t border-stone-200 pt-3">
+                <h3 className="font-bold text-stone-800">{T('이 브라우저의 기록 보관','Keep a local copy')}</h3>
+                <p className="mb-2 mt-1 leading-relaxed text-stone-600">{T('계정 연결 전에도 답안과 템플릿을 JSON 파일로 보관할 수 있어요. 공유 컴퓨터에서는 백업을 먼저 내려받으세요.','Export your answers and templates even without an account. On a shared device, download a backup first.')}</p>
                 <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={onExportBackup}
-                    className="inline-flex items-center gap-1.5 rounded border border-stone-300 bg-white px-3 py-1.5 font-semibold text-stone-800 hover:bg-stone-50"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    {lang === 'ko' ? '내 기록 파일로 백업' : 'Export JSON Backup'}
+                  <button type="button" onClick={onExportBackup} className="inline-flex items-center gap-1.5 rounded-md border border-stone-300 bg-white px-3 py-1.5 font-semibold text-stone-800 hover:bg-stone-50">
+                    <Download className="h-3.5 w-3.5" />{T('내 기록 파일로 백업','Export JSON backup')}
                   </button>
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded border border-stone-300 bg-white px-3 py-1.5 font-semibold text-stone-800 hover:bg-stone-50">
-                    <Upload className="h-3.5 w-3.5" />
-                    {lang === 'ko' ? '백업 파일 불러오기' : 'Import JSON Backup'}
-                    <input
-                      type="file"
-                      accept="application/json"
-                      className="hidden"
-                      onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        if (!f) return;
-                        void f.text().then(onImportBackup);
-                      }}
-                    />
-                  </label>
+                  <button type="button" onClick={()=>backupRef.current?.click()} className="inline-flex items-center gap-1.5 rounded-md border border-stone-300 bg-white px-3 py-1.5 font-semibold text-stone-800 hover:bg-stone-50">
+                    <Upload className="h-3.5 w-3.5"/>{T('백업 파일 불러오기','Import JSON backup')}
+                  </button>
+                  <input ref={backupRef} type="file" accept=".json,application/json" className="hidden"
+                    onChange={async e=>{
+                      const f=e.target.files?.[0];
+                      e.target.value='';
+                      if(!f)return;
+                      try {
+                        if(f.size>20*1024*1024)throw new Error('backup exceeds size limit');
+                        const raw=await f.text(),data=JSON.parse(raw);
+                        if(!data||typeof data!=='object'||!Array.isArray(data.attempts)||!Array.isArray(data.personalTemplates))throw new Error('not a BandOn backup');
+                        if(!window.confirm(T('이 브라우저의 현재 기록을 백업 파일로 복원할까요? 먼저 현재 기록을 백업하면 돌아올 수 있어요.','Restore this browser from that backup? Export your current records first if you need a copy.')))return;
+                        onImportBackup(raw);
+                      }catch{setAuthMsg(T('BandOn JSON 백업만 불러올 수 있어요. 파일을 확인해 주세요.','Only BandOn JSON backups can be imported. Check the file.'));}
+                    }}
+                  />
                 </div>
-              </div>
+              </section>
             </>
           ) : (
             <div className="space-y-4">

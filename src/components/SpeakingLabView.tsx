@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookmarkPlus,
   Clock,
-  Edit3,
   Lightbulb,
   Loader2,
   Mic,
@@ -24,15 +23,6 @@ import {
   VOICE_PROFILES,
   type VoiceAccent,
 } from '../engines/naturalSpeech';
-import {
-  analyzeSpeakingFluency,
-  type SpeakingFluencyMetrics,
-} from '../engines/speakingVad';
-import {
-  isLiveSttSupported,
-  startLiveEnglishStt,
-  type LiveSttHandle,
-} from '../engines/liveSpeechStt';
 import { getBandOnAiRequestHeaders } from '../engines/aiRuntimePrefs';
 import { extractRecurringHabits } from '../engines/recurringHabitExtractor';
 import {
@@ -52,10 +42,9 @@ import { pick, speakEnglish } from '../i18n/translations';
 import { AudioPlayerBar } from './AudioPlayerBar';
 import { RoleBadge } from './RoleBadge';
 import { WritingDiffView } from './WritingDiffView';
-import {
-  classifyGrammarCategory,
-  type GrammarMistakeEntry,
-} from '../engines/grammarMistakeLog';
+import { ToeflSpeechEvidence } from './ToeflSpeechEvidence';
+import type { GrammarMistakeEntry } from '../engines/grammarMistakeLog';
+import './toeflStudio.css';
 
 interface SpeakingLabViewProps {
   lang: Lang;
@@ -77,7 +66,6 @@ interface SpeakingLabViewProps {
 }
 
 interface LiveSpeakingFeedback {
-  estimatedBand: number;
   strengthNote: string;
   improvementNote: string;
   upgradedAnswer: string;
@@ -153,14 +141,8 @@ const PROMPTS_BY_EXAM: Record<PersonalizationPolicy['exam'], SpeakingPromptItem[
   ],
 };
 
-/**
- * Real Official CBT Speaking Stage:
- * 1) Examiner prompt auto-plays in neural human voice.
- * 2) Countdown Timer AUTOMATICALLY starts when prompt finishes (or immediately on fallback).
- * 3) Live Voice Recognition (Web Speech API STT) + MediaRecorder AUTOMATICALLY listen and transcribe
- *    every word you speak directly on screen — ZERO manual re-typing needed!
- * 4) When countdown hits 00:00 (or Stop), automatically grades via local LLM + plays back your recording.
- */
+// Practice timer and optional local recording. Only a confirmed transcript may
+// be sent for coaching, and only after the learner explicitly chooses to send it.
 export const SpeakingLabView: React.FC<SpeakingLabViewProps> = ({
   lang,
   policy,
@@ -171,7 +153,6 @@ export const SpeakingLabView: React.FC<SpeakingLabViewProps> = ({
   onSaveTemplate,
   onDeleteTemplate,
   onSaveSpokenLog,
-  onLogGrammarMistake,
 }) => {
   const basePrompts = PROMPTS_BY_EXAM[policy.exam] ?? PROMPTS_BY_EXAM.toefl2026;
   const [aiSpeakingPrompts, setAiSpeakingPrompts] = useState<typeof basePrompts>([]);
@@ -193,32 +174,16 @@ export const SpeakingLabView: React.FC<SpeakingLabViewProps> = ({
   );
 
   const [recording, setRecording] = useState(false);
+  const [micPending,setMicPending] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
-  const [elapsedSec, setElapsedSec] = useState(0);
-  const [speakingSec, setSpeakingSec] = useState(0);
-  const [longPauses, setLongPauses] = useState(0);
   const [micNotice, setMicNotice] = useState<string | null>(null);
-
-  // Live Voice-to-Text Transcript (auto-filled by speaking, NEVER pre-filled with sample answers!)
   const [transcript, setTranscript] = useState('');
-  const [interimText, setInterimText] = useState('');
-  const [showManualEdit, setShowManualEdit] = useState(false);
-  const [recordedAudioUrl, setRecordedAudioUrl] = useState<string | null>(null);
-  const [whisperBusy, setWhisperBusy] = useState(false);
-  const [whisperMetrics, setWhisperMetrics] = useState<{
-    engine: string;
-    durationSec: number;
-    wordCount: number;
-    wpm: number;
-    longPauses: number;
-    fillerCount: number;
-    fillerWords: string[];
-    clarityPct: number;
-  } | null>(null);
-
-  const [vadMetrics, setVadMetrics] = useState<SpeakingFluencyMetrics | null>(null);
+  const [recordedBlob,setRecordedBlob] = useState<Blob|null>(null);
   const [aiFeedback, setAiFeedback] = useState<LiveSpeakingFeedback | null>(null);
+  const [reviewFailed,setReviewFailed] = useState(false);
   const [evaluating, setEvaluating] = useState(false);
+  const [feedbackAudio,setFeedbackAudio] = useState<'example'|'followup'|null>(null);
+  const [round,setRound] = useState(0);
 
   // Personal Keyword + Grammar Template Co-Creator
   const [kwDomain, setKwDomain] = useState<'ALL' | KeywordDomainId>('edu_research');
@@ -237,415 +202,248 @@ export const SpeakingLabView: React.FC<SpeakingLabViewProps> = ({
   const streamRef = useRef<MediaStream | null>(null);
   const ctxRef = useRef<AudioContext | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
   const vadIntervalRef = useRef<number | null>(null);
-  const sttRef = useRef<LiveSttHandle | null>(null);
-  const silenceStreakRef = useRef<number>(0);
-  const latestTranscriptRef = useRef<string>('');
-  const hasAutoStartedRef = useRef<boolean>(false);
+  const hasAutoStartedRef = useRef(false);
+  const micEpochRef = useRef(0);
+  const roundRef = useRef(0);
+  const captureAtSpeakingStartRef = useRef(false);
+  const reviewRequestRef = useRef<AbortController|null>(null);
 
-  const sttSupported = useMemo(() => isLiveSttSupported(), []);
   const spTips = useMemo(() => PART_STRATEGY_TIPS.filter((t) => t.part === 'sp'), []);
   const speakingTemplates = useMemo(
     () => personalTemplates.filter((t) => t.skill === 'speaking'),
     [personalTemplates]
   );
-  const combinedLiveText = `${transcript} ${interimText}`.trim();
   const responsePronunciationDrills = useMemo(
-    () => (combinedLiveText ? extractPronunciationDrillsFromText(combinedLiveText, 4) : []),
-    [combinedLiveText]
+    () => (transcript ? extractPronunciationDrillsFromText(transcript, 4) : []),
+    [transcript]
   );
 
-  useEffect(() => {
-    latestTranscriptRef.current = combinedLiveText;
-  }, [combinedLiveText]);
-
-  const cleanupRecording = () => {
-    if (sttRef.current) {
-      sttRef.current.stop();
-      sttRef.current = null;
-    }
-    if (vadIntervalRef.current) {
+  const cleanupRecording = (discard=false) => {
+    micEpochRef.current++;
+    if(discard) roundRef.current++;
+    if (vadIntervalRef.current !== null) {
       window.clearInterval(vadIntervalRef.current);
       vadIntervalRef.current = null;
     }
-    if (recorderRef.current && recorderRef.current.state !== 'inactive') {
-      try {
-        recorderRef.current.stop();
-      } catch {
-        // ignore
-      }
+    const recorder=recorderRef.current;
+    recorderRef.current=null;
+    if (recorder && recorder.state !== 'inactive') {
+      if(discard) recorder.onstop=null;
+      try {recorder.stop();} catch { /* capture already ended */ }
     }
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
     if (ctxRef.current) {
-      void ctxRef.current.close();
+      void ctxRef.current.close().catch(() => undefined);
       ctxRef.current = null;
     }
+    setMicPending(false);
     setRecording(false);
     setMicLevel(0);
   };
 
-  // Reset cleanly on prompt change; auto-start timer even if audio doesn't autoplay
-  useEffect(() => {
-    cleanupRecording();
-    hasAutoStartedRef.current = false;
-    setTranscript('');
-    setInterimText('');
-    setRecordedAudioUrl(null);
-    setWhisperMetrics(null);
-    setWhisperBusy(false);
-    setVadMetrics(null);
+  const clearFeedback=()=>{
+    reviewRequestRef.current?.abort();
+    reviewRequestRef.current=null;
     setAiFeedback(null);
+    setReviewFailed(false);
+    setEvaluating(false);
+    setFeedbackAudio(null);
+  };
+
+  useEffect(() => {
+    cleanupRecording(true);
+    clearFeedback();
+    captureAtSpeakingStartRef.current = false;
+    hasAutoStartedRef.current = false;
+    setRound(roundRef.current);
+    setTranscript('');
+    setRecordedBlob(null);
     setMicNotice(null);
     setStageStatus('listening_prompt');
     setTimerPhase(currentPrompt.prepSec > 0 ? 'prep' : 'speak');
     setRemainSec(currentPrompt.prepSec > 0 ? currentPrompt.prepSec : currentPrompt.speakSec);
     setTimerRunning(false);
-
-    // If examiner has no static audio or takes too long, auto-start timer cleanly after 6s fallback
-    const safetyTimer = window.setTimeout(() => {
-      if (!hasAutoStartedRef.current) {
-        triggerAutoStartAfterPrompt();
-      }
-    }, 6500);
+    // A slow or failed examiner-audio load falls back to the visible timer,
+    // but never starts the microphone by itself.
+    const safetyTimer = window.setTimeout(triggerAutoStartAfterPrompt, 6500);
     return () => {
       window.clearTimeout(safetyTimer);
-      cleanupRecording();
+      cleanupRecording(true);
+      reviewRequestRef.current?.abort();
+      reviewRequestRef.current=null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentPrompt]);
 
-  const transcribeRecordedBlob = async (blob: Blob) => {
-    if (blob.size < 400) return;
-    setWhisperBusy(true);
-    try {
-      const base64 = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onloadend = () => {
-          const s = String(reader.result ?? '');
-          const comma = s.indexOf(',');
-          resolve(comma >= 0 ? s.slice(comma + 1) : s);
-        };
-        reader.onerror = () => reject(new Error('read failed'));
-        reader.readAsDataURL(blob);
-      });
-      const r = await fetch('/api/v1/speaking/transcribe', {
-        method: 'POST',
-        headers: getBandOnAiRequestHeaders(),
-        body: JSON.stringify({
-          audioBase64: base64,
-          mimeType: blob.type || 'audio/webm',
-          exam: policy.exam,
-          lang,
-        }),
-      });
-      if (r.ok) {
-        const j = (await r.json()) as {
-          ok: boolean;
-          engine?: string;
-          transcript?: string;
-          metrics?: {
-            durationSec: number;
-            wordCount: number;
-            wpm: number;
-            longPauses: number;
-            fillerCount: number;
-            fillerWords: string[];
-            clarityPct: number;
-          };
-        };
-        if (j.ok && j.transcript && j.transcript.trim().length >= 3) {
-          const cleanWhisper = j.transcript.trim();
-          setTranscript(cleanWhisper);
-          setInterimText('');
-          if (j.metrics) {
-            setWhisperMetrics({ engine: j.engine || 'whisper-large-v3-turbo', ...j.metrics });
-            void runSpeakingEvaluation(
-              cleanWhisper,
-              Math.max(5, j.metrics.durationSec),
-              Math.max(4, j.metrics.durationSec),
-              j.metrics.longPauses
-            );
-          } else {
-            void runSpeakingEvaluation(
-              cleanWhisper,
-              Math.max(10, elapsedSec || currentPrompt.speakSec - remainSec),
-              Math.max(8, speakingSec || 12),
-              longPauses
-            );
-          }
-        }
-      }
-    } catch {
-      // Browser STT transcript remains intact as fallback
-    } finally {
-      setWhisperBusy(false);
-    }
-  };
-
-  const beginLiveMicAndStt = async () => {
+  const beginLocalRecording = async () => {
+    const epoch=++micEpochRef.current;
+    const activeRound=roundRef.current;
     setMicNotice(null);
-    setElapsedSec(0);
-    setSpeakingSec(0);
-    setLongPauses(0);
-    silenceStreakRef.current = 0;
-    setStageStatus('recording');
-
-    // 1. Start Real-Time Browser Speech-to-Text (instant live streaming English captions!)
-    if (sttSupported) {
-      const locale = policy.exam === 'ielts' ? 'en-GB' : 'en-US';
-      sttRef.current = startLiveEnglishStt({
-        locale,
-        onUpdate: (finalTxt, interim) => {
-          setTranscript(finalTxt);
-          setInterimText(interim);
-        },
-        onError: (err) => {
-          if (err === 'not-allowed') {
-            setMicNotice(
-              lang === 'ko'
-                ? '브라우저 마이크 권한이 차단되어 있습니다. 주소창 마이크 권한을 허용하면 말한 영어가 자동 입력됩니다.'
-                : 'Microphone permission blocked. Allow mic access in your browser to auto-transcribe speech.'
-            );
-          }
-        },
-      });
-    } else {
-      setMicNotice(
-        lang === 'ko'
-          ? '현재 브라우저는 실시간 Web Speech STT를 지원하지 않습니다. Chrome/Edge/Safari에서 실행하면 말한 내용이 즉시 자동 인식됩니다.'
-          : 'Live Web Speech STT requires Chrome, Edge, or Safari.'
-      );
-    }
-
-    // 2. Start Real Audio Capture (MediaRecorder + Live VAD waveform)
+    setMicPending(true);
+    setRecordedBlob(null);
     try {
+      if(!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder==='undefined') throw Error('mic unavailable');
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const ctx = new AudioContext();
-      const source = ctx.createMediaStreamSource(stream);
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 512;
-      source.connect(analyser);
-
-      chunksRef.current = [];
-      try {
-        const mr = new MediaRecorder(stream);
-        mr.ondataavailable = (e) => {
-          if (e.data.size > 0) chunksRef.current.push(e.data);
-        };
-        mr.onstop = () => {
-          if (chunksRef.current.length > 0) {
-            const mime = mr.mimeType || 'audio/webm';
-            const blob = new Blob(chunksRef.current, { type: mime });
-            setRecordedAudioUrl(URL.createObjectURL(blob));
-            void transcribeRecordedBlob(blob);
-          }
-        };
-        mr.start();
-        recorderRef.current = mr;
-      } catch {
-        // MediaRecorder unsupported in some minimal webviews; VAD + STT still run
-      }
-
-      streamRef.current = stream;
-      ctxRef.current = ctx;
+      if(micEpochRef.current!==epoch){stream.getTracks().forEach(t=>t.stop());return;}
+      streamRef.current=stream;
+      const chunks:Blob[]=[];
+      const recorder=new MediaRecorder(stream);
+      recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+      recorder.onstop=()=>{
+        if(roundRef.current===activeRound&&chunks.length){
+          setRecordedBlob(new Blob(chunks,{type:recorder.mimeType||'audio/webm'}));
+        }
+      };
+      recorder.onerror=()=>{
+        if(micEpochRef.current!==epoch)return;
+        cleanupRecording();
+        setMicNotice(lang==='ko'?'녹음 오류가 발생했습니다. 마이크 권한을 확인하거나 전사를 직접 입력해 주세요.':'Recording failed. Check mic permissions or type your transcript.');
+      };
+      recorder.start();
+      recorderRef.current=recorder;
       setRecording(true);
-
-      const bins = new Uint8Array(analyser.frequencyBinCount);
-      vadIntervalRef.current = window.setInterval(() => {
-        analyser.getByteTimeDomainData(bins);
-        let sumSq = 0;
-        for (let i = 0; i < bins.length; i += 1) {
-          const norm = (bins[i] - 128) / 128;
-          sumSq += norm * norm;
-        }
-        const rms = Math.sqrt(sumSq / bins.length);
-        setMicLevel(Math.min(100, Math.round(rms * 350)));
-        setElapsedSec((prev) => Number((prev + 0.2).toFixed(1)));
-        if (rms > 0.025) {
-          setSpeakingSec((prev) => Number((prev + 0.2).toFixed(1)));
-          silenceStreakRef.current = 0;
-        } else {
-          silenceStreakRef.current += 0.2;
-          if (Math.abs(silenceStreakRef.current - 2.0) < 0.11) {
-            setLongPauses((p) => p + 1);
-          }
-        }
-      }, 200);
+      // Input-level indicator only; it is not a speech or intelligibility score.
+      const AudioCtor=globalThis.AudioContext ??
+        (globalThis as typeof globalThis & {webkitAudioContext?:typeof AudioContext}).webkitAudioContext;
+      if(AudioCtor)try{
+        const ctx=new AudioCtor();
+        ctxRef.current=ctx;
+        const source=ctx.createMediaStreamSource(stream);
+        const analyser=ctx.createAnalyser();
+        analyser.fftSize=512;
+        source.connect(analyser);
+        const bins=new Uint8Array(analyser.fftSize);
+        vadIntervalRef.current=window.setInterval(()=>{
+          analyser.getByteTimeDomainData(bins);
+          let sum=0;
+          for(const sample of bins)sum+=((sample-128)/128)**2;
+          setMicLevel(Math.min(100,Math.round(Math.sqrt(sum/bins.length)*350)));
+        },120);
+      }catch{/* local recording continues without a level indicator */}
     } catch {
-      setMicNotice(
-        lang === 'ko'
-          ? '마이크 장치가 감지되지 않아 타이머만 자동 진행 중입니다. 마이크를 연결하면 말이 바로 자막으로 반영됩니다.'
-          : 'No microphone detected; countdown is running automatically.'
-      );
+      if(micEpochRef.current!==epoch)return;
+      cleanupRecording(true);
+      setMicNotice(lang==='ko'
+        ? '마이크를 열 수 없어요. 마이크 권한을 확인하거나 실제로 말한 문장을 직접 입력하세요.'
+        : 'Could not access the mic. Check permissions or type what you actually said.');
+    } finally {
+      if(micEpochRef.current===epoch)setMicPending(false);
     }
   };
 
-  const triggerAutoStartAfterPrompt = () => {
+  function triggerAutoStartAfterPrompt() {
     if (hasAutoStartedRef.current) return;
     hasAutoStartedRef.current = true;
     if (currentPrompt.prepSec > 0) {
       setTimerPhase('prep');
       setRemainSec(currentPrompt.prepSec);
       setStageStatus('prep');
-      setTimerRunning(true);
     } else {
       setTimerPhase('speak');
       setRemainSec(currentPrompt.speakSec);
-      setTimerRunning(true);
-      void beginLiveMicAndStt();
+      setStageStatus('recording');
     }
-  };
+    setTimerRunning(true);
+  }
 
-  // Official Countdown Tick (auto-transitions Prep → Auto Mic+STT Speak, and auto-evaluates at 00:00!)
   useEffect(() => {
-    if (!timerRunning) return;
-    const id = window.setInterval(() => {
-      setRemainSec((prev) => {
-        if (prev > 1) return prev - 1;
-        if (timerPhase === 'prep') {
-          setTimerPhase('speak');
-          void beginLiveMicAndStt();
-          return currentPrompt.speakSec;
+    if (!timerRunning || remainSec <= 0) return;
+    const id = window.setTimeout(() => {
+      if(remainSec>1){setRemainSec(remainSec-1);return;}
+      if(timerPhase==='prep'){
+        setTimerPhase('speak');
+        setRemainSec(currentPrompt.speakSec);
+        setStageStatus('recording');
+        if(captureAtSpeakingStartRef.current){
+          captureAtSpeakingStartRef.current=false;
+          void beginLocalRecording();
         }
-        // Speaking time finished -> auto stop & evaluate!
+      }else{
+        setRemainSec(0);
         setTimerRunning(false);
         setStageStatus('done');
         cleanupRecording();
-        const finalText = latestTranscriptRef.current;
-        if (finalText.length >= 6) {
-          void runSpeakingEvaluation(finalText, currentPrompt.speakSec, Math.max(10, speakingSec), longPauses);
-        }
-        return 0;
-      });
-    }, 1000);
-    return () => window.clearInterval(id);
+      }
+    },1000);
+    return () => window.clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [timerRunning, timerPhase, currentPrompt.speakSec]);
+  }, [timerRunning,timerPhase,remainSec,currentPrompt.speakSec]);
 
-  const stopMicAndEvaluate = () => {
+  const finishLocalResponse = () => {
     setTimerRunning(false);
     setStageStatus('done');
+    captureAtSpeakingStartRef.current=false;
     cleanupRecording();
-    const finalText = latestTranscriptRef.current;
-    setTranscript(finalText);
-    setInterimText('');
-    if (finalText.length >= 6) {
-      void runSpeakingEvaluation(
-        finalText,
-        Math.max(10, elapsedSec || currentPrompt.speakSec - remainSec),
-        Math.max(8, speakingSec || 12),
-        longPauses
-      );
-    }
   };
 
-  const resetAllAndRestart = () => {
-    cleanupRecording();
+  const resetAllAndRestart = (recordThisRound=false) => {
+    cleanupRecording(true);
+    clearFeedback();
+    captureAtSpeakingStartRef.current = recordThisRound;
     hasAutoStartedRef.current = true;
+    setRound(roundRef.current);
     setTranscript('');
-    setInterimText('');
-    setRecordedAudioUrl(null);
-    setWhisperMetrics(null);
-    setWhisperBusy(false);
-    setVadMetrics(null);
-    setAiFeedback(null);
+    setRecordedBlob(null);
+    setMicNotice(null);
     if (currentPrompt.prepSec > 0) {
       setTimerPhase('prep');
       setRemainSec(currentPrompt.prepSec);
       setStageStatus('prep');
-      setTimerRunning(true);
     } else {
       setTimerPhase('speak');
       setRemainSec(currentPrompt.speakSec);
-      setTimerRunning(true);
-      void beginLiveMicAndStt();
+      setStageStatus('recording');
+      if(recordThisRound){
+        captureAtSpeakingStartRef.current=false;
+        void beginLocalRecording();
+      }
     }
+    setTimerRunning(true);
   };
 
-  const runSpeakingEvaluation = async (
-    spokenText: string,
-    dur: number,
-    spk: number,
-    pauses: number
-  ) => {
-    if (spokenText.trim().length < 6) return;
+  const confirmTranscript=(text:string)=>{
+    clearFeedback();
+    setTranscript(text);
+    onSaveSpokenLog(currentPrompt.prompt,text);
+  };
+
+  const runSpeakingEvaluation = async () => {
+    if (transcript.trim().length < 6 || reviewRequestRef.current) return;
+    const token=new AbortController();
+    reviewRequestRef.current=token;
     setEvaluating(true);
-    onSaveSpokenLog(currentPrompt.prompt, spokenText);
-
-    const localVad = analyzeSpeakingFluency({
-      transcript: spokenText,
-      durationSec: dur,
-      speakingSec: spk,
-      longPauseCount: pauses,
-    });
-    setVadMetrics(localVad);
-
+    setReviewFailed(false);
+    setAiFeedback(null);
+    const timeout=window.setTimeout(()=>token.abort(),30000);
     try {
       const res = await fetch('/api/v1/local-llm/speaking-coach', {
         method: 'POST',
+        signal:token.signal,
         headers: getBandOnAiRequestHeaders(),
         body: JSON.stringify({
           exam: policy.exam,
           prompt: currentPrompt.prompt,
-          transcript: spokenText,
+          transcript,
           model: selectedModel,
           lang,
         }),
       });
-      if (res.ok) {
-        const json = (await res.json()) as {
-          ok: boolean;
-          modelUsed: string;
-          latencyMs: number;
-          feedback?: Omit<LiveSpeakingFeedback, 'modelUsed' | 'latencyMs'>;
-        };
-        if (json.ok && json.feedback) {
-          setAiFeedback({
-            ...json.feedback,
-            modelUsed: json.modelUsed,
-            latencyMs: json.latencyMs,
-          });
-          if (onLogGrammarMistake && json.feedback.upgradedAnswer) {
-            onLogGrammarMistake({
-              id: `sp_err_${Date.now()}`,
-              exam: policy.exam,
-              skill: 'speaking',
-              category: classifyGrammarCategory(
-                `${json.feedback.improvementNote} ${spokenText} ${json.feedback.upgradedAnswer}`
-              ),
-              original: spokenText.slice(0, 260),
-              corrected: json.feedback.upgradedAnswer.slice(0, 280),
-              reason: json.feedback.improvementNote,
-              createdAt: new Date().toLocaleTimeString('en-GB', { hour12: false }),
-            });
-          }
-          return;
-        }
-      }
+      if(!res.ok) throw Error('unavailable');
+      const json = await res.json() as {ok?: boolean; modelUsed?: string; latencyMs?: number; feedback?: Omit<LiveSpeakingFeedback,'modelUsed'|'latencyMs'>};
+      if(!json.ok||!json.feedback)throw Error('unavailable');
+      const {strengthNote,improvementNote,upgradedAnswer,followUpQuestion}=json.feedback;
+      if(![strengthNote,improvementNote,upgradedAnswer,followUpQuestion].every(s=>typeof s==='string'&&s.trim()))throw Error('empty feedback');
+      if(reviewRequestRef.current!==token)return;
+      setAiFeedback({strengthNote,improvementNote,upgradedAnswer,followUpQuestion,
+        modelUsed:json.modelUsed??'AI',latencyMs:Number.isFinite(json.latencyMs)?json.latencyMs!:0});
     } catch {
-      // fallback
+      if(reviewRequestRef.current===token)setReviewFailed(true);
     } finally {
-      setEvaluating(false);
+      window.clearTimeout(timeout);
+      if(reviewRequestRef.current===token){reviewRequestRef.current=null;setEvaluating(false);}
     }
-
-    setAiFeedback({
-      estimatedBand: 6.5,
-      strengthNote:
-        lang === 'ko'
-          ? '핵심 입장과 구체적 경험 사례가 명확하게 연결되어 있습니다.'
-          : 'Clear stance supported by a concrete example.',
-      improvementNote:
-        lang === 'ko'
-          ? '전환어(Consequently, Admittedly)를 강세와 함께 넣어 유창성 리듬을 살려 보세요.'
-          : 'Add signposting transitions (Consequently, Admittedly) with stress.',
-      upgradedAnswer:
-        'Admittedly, initial constraints can feel challenging; however, once measurable data guides our adjustment, the results improve rapidly.',
-      followUpQuestion: localVad.followUpQuestion.en,
-      modelUsed: 'fallback',
-      latencyMs: 0,
-    });
   };
 
   const handleGenerateSpeakingTemplate = async () => {
@@ -743,13 +541,13 @@ export const SpeakingLabView: React.FC<SpeakingLabViewProps> = ({
 
   return (
     <div className="space-y-5">
-      {/* 1. OFFICIAL CBT CENTER-STAGE SPEAKING EXAM SCREEN (AUTO TIMER + LIVE VOICE STT!) */}
+      {/* Practice prompt, timer and local recording */}
       <div className="overflow-hidden rounded-md border border-stone-300 bg-white shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 bg-[#1B365D] px-5 py-2.5 text-white">
           <div className="flex items-center gap-3 text-xs">
             <span className="font-bold">{currentPrompt.tag}</span>
             <span className="rounded bg-white/15 px-2 py-0.5 font-mono text-[11px]">
-              Auto Timer · Whisper Acoustic STT
+              {lang === 'ko' ? '연습 타이머 · 로컬 녹음' : 'Practice timer · local recording'}
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -802,19 +600,19 @@ export const SpeakingLabView: React.FC<SpeakingLabViewProps> = ({
             <div className="inline-flex items-center gap-2 rounded-full bg-white px-3 py-1 text-[11px] font-bold uppercase tracking-widest text-[#1B365D] border border-stone-200">
               {stageStatus === 'listening_prompt'
                 ? lang === 'ko'
-                  ? '① 면접관 질문 재생 중 → 끝나면 타이머·녹음 자동 시작'
-                  : '1. Playing Examiner Prompt → Timer & Mic Auto-Start'
+                  ? '① 면접관 질문 재생 · 완료 후 연습 타이머 시작'
+                  : '1. Examiner prompt → practice timer starts'
                 : stageStatus === 'prep'
                   ? lang === 'ko'
-                    ? '② 준비 시간 진행 중 → 0초가 되면 자동 녹음 시작'
-                    : '2. Prep Countdown Running → Auto-Records at 00:00'
+                    ? '② 준비 시간 · 0초에 말하기 시작'
+                    : '2. Preparation time → speaking begins at 00:00'
                   : stageStatus === 'recording'
                     ? lang === 'ko'
-                      ? '● 지금 바로 영어로 말하세요 — 음성이 실시간 자막으로 자동 인식 중'
-                      : '● SPEAK NOW — Live English Voice Recognition Active'
+                      ? '● 말하기 시간 · 필요하면 녹음 버튼을 누르세요'
+                      : '● Speaking time · Start recording if you want'
                     : lang === 'ko'
                       ? '✓ 응답 완료'
-                      : '✓ Response Captured'}
+                      : '✓ Response finished'}
             </div>
 
             <p className="mx-auto mt-4 max-w-2xl exam-serif text-xl font-bold leading-relaxed text-stone-900">
@@ -869,7 +667,7 @@ export const SpeakingLabView: React.FC<SpeakingLabViewProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={resetAllAndRestart}
+                    onClick={() => resetAllAndRestart()}
                     className="inline-flex items-center gap-1.5 rounded border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 hover:bg-stone-100"
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
@@ -878,251 +676,72 @@ export const SpeakingLabView: React.FC<SpeakingLabViewProps> = ({
                 </div>
               </div>
 
-              {/* Live Mic Waveform + Stop/Record Control */}
               <div className="mt-1 flex flex-wrap items-center justify-center gap-3">
-                {recording ? (
-                  <button
-                    type="button"
-                    onClick={stopMicAndEvaluate}
-                    className="inline-flex items-center gap-2 rounded-full bg-stone-900 px-6 py-2.5 text-xs font-bold text-white shadow hover:bg-stone-800"
-                  >
+                {recording || micPending ? (
+                  <button type="button" onClick={finishLocalResponse}
+                    className="inline-flex items-center gap-2 rounded-full bg-stone-900 px-6 py-2.5 text-xs font-bold text-white shadow hover:bg-stone-800">
                     <MicOff className="h-4 w-4 text-rose-400" />
-                    {lang === 'ko' ? '답변 완료 · 즉시 AI 채점' : 'Finish Speaking & Grade Now'}
+                    {lang === 'ko' ? '로컬 녹음 마치기' : 'Stop local recording'}
                   </button>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={resetAllAndRestart}
-                    className="inline-flex items-center gap-2 rounded-full bg-rose-700 px-6 py-2.5 text-xs font-bold text-white shadow hover:bg-rose-800"
-                  >
+                  <button type="button"
+                    onClick={()=>{if(stageStatus==='recording'&&timerRunning)void beginLocalRecording();else resetAllAndRestart(true);}}
+                    className="inline-flex items-center gap-2 rounded-full bg-rose-700 px-6 py-2.5 text-xs font-bold text-white shadow hover:bg-rose-800">
                     <Mic className="h-4 w-4" />
-                    {lang === 'ko' ? '바로 말하기 시작 (음성 자동 인식)' : 'Speak Now (Auto Voice-to-Text)'}
+                    {lang === 'ko' ? '로컬 녹음 시작' : 'Start local recording'}
                   </button>
                 )}
               </div>
 
               <div className="w-full max-w-md space-y-1">
                 <div className="h-2.5 w-full overflow-hidden rounded-full bg-stone-200">
-                  <div
-                    className="h-full rounded-full bg-[#1B365D] transition-all duration-100"
-                    style={{ width: `${micLevel}%` }}
-                  />
+                  <div className="h-full rounded-full bg-[#1B365D] transition-all duration-100"
+                    style={{ width: `${micLevel}%` }} />
                 </div>
-                <div className="flex justify-between font-mono text-[11px] text-stone-500">
-                  <span>
-                    {recording
-                      ? '● LISTENING LIVE (STT ON)'
-                      : sttSupported
-                        ? 'LIVE STT READY'
-                        : 'MIC READY'}
-                  </span>
-                  <span>
-                    Spoken {speakingSec.toFixed(1)}s · &gt;2s Pauses: {longPauses}
-                  </span>
-                </div>
+                <p className="text-left text-xs text-stone-600">
+                  {micPending ? (lang==='ko'?'마이크 권한 확인 중':'Waiting for mic access') : recording
+                    ? (lang==='ko'?'로컬 녹음 중 · 입력 소리 크기만 표시':'Recording locally · Input level only')
+                    : (lang==='ko'?'녹음하지 않음 · 오디오나 전사를 자동으로 보내지 않아요.':'Not recording · No automatic audio or text uploads.')}
+                </p>
               </div>
+              {micNotice && <p role="status" className="text-xs font-medium text-amber-800">{micNotice}</p>}
 
-              {/* LIVE STREAMING VOICE TRANSCRIPT BOX (Auto-captured as you speak — ZERO typing needed!) */}
-              <div className="mt-3 w-full rounded-md border border-stone-300 bg-white p-4 text-left">
-                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                  <span className="font-bold text-[#1B365D]">
-                    {lang === 'ko'
-                      ? '실시간 음성 인식 자막 (말하면 자동으로 바로 반영됩니다)'
-                      : 'Live Auto-Recognized Speech Transcript'}
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-stone-500">
-                      {combinedLiveText ? combinedLiveText.split(/\s+/).length : 0} words
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setShowManualEdit((v) => !v)}
-                      className="inline-flex items-center gap-1 text-stone-500 hover:text-stone-900"
-                    >
-                      <Edit3 className="h-3 w-3" />
-                      {showManualEdit
-                        ? lang === 'ko'
-                          ? '수정 닫기'
-                          : 'Done'
-                        : lang === 'ko'
-                          ? '오인식 수정(선택)'
-                          : 'Edit (Optional)'}
+              {!recording&&!micPending&&(
+                <div className="tb w-full gap-2 text-left">
+                  <ToeflSpeechEvidence key={round} lang={lang} exam={policy.exam} recording={recordedBlob}
+                    transcript={transcript} onConfirmTranscript={confirmTranscript} allowTranscription />
+                  {transcript.trim().length >= 6 && <div className="rounded border border-stone-200 bg-white p-3">
+                    <p className="text-sm">{lang==='ko'
+                      ?'버튼을 누르면 확인한 전사와 문항을 BandOn 서버로 보내며, 설정된 외부 AI로 처리될 수 있습니다. 녹음은 보내지 않아요.'
+                      :'Clicking sends the confirmed transcript and prompt to BandOn for possible processing by the configured AI service. No recording is sent.'}</p>
+                    <button type="button" className="tb-primary" disabled={evaluating} onClick={()=>void runSpeakingEvaluation()}>
+                      {evaluating?<Loader2 className="h-4 w-4 animate-spin"/>:<Sparkles className="h-4 w-4"/>}
+                      {evaluating?(lang==='ko'?'전사 분석 중…':'Reviewing transcript…'):
+                        (lang==='ko'?'확인한 전사 전송 · 텍스트 리뷰':'Send confirmed transcript for text review')}
                     </button>
-                  </div>
+                    {reviewFailed&&<p role="alert" className="text-xs text-rose-800">{lang==='ko'
+                      ?'점수 미산정 · AI 리뷰를 가져오지 못했습니다. 확인한 전사와 녹음은 그대로 볼 수 있어요.'
+                      :'Score unavailable · Could not get an AI review. Your confirmed transcript and recording are still available.'}</p>}
+                  </div>}
                 </div>
-
-                {showManualEdit ? (
-                  <textarea
-                    rows={3}
-                    value={transcript}
-                    onChange={(e) => {
-                      setTranscript(e.target.value);
-                      setInterimText('');
-                    }}
-                    placeholder={
-                      lang === 'ko'
-                        ? '음성 인식 결과가 없거나 오인식된 단어만 필요할 때 수정하세요...'
-                        : 'Optional: fix any misrecognized words...'
-                    }
-                    className="w-full rounded border border-stone-300 bg-white p-2.5 exam-serif text-sm text-stone-900 focus:border-[#1B365D] focus:outline-none"
-                  />
-                ) : (
-                  <div className="min-h-[64px] exam-serif text-[15px] leading-relaxed text-stone-900">
-                    {combinedLiveText ? (
-                      <>
-                        <span>{transcript}</span>{' '}
-                        {interimText && (
-                          <span className="text-stone-400 italic">{interimText}</span>
-                        )}
-                      </>
-                    ) : (
-                      <span className="text-xs font-sans text-stone-400">
-                        {lang === 'ko'
-                          ? '마이크에 대고 영어로 말하면 여기 실시간으로 바로 받아적힙니다 (직접 타이핑할 필요 없음).'
-                          : 'Start speaking in English — your words will stream here automatically.'}
-                      </span>
-                    )}
-                  </div>
-                )}
-
-                {/* Playback of your actual recorded voice + Whisper Acoustic Delivery Metrics! */}
-                {recordedAudioUrl && (
-                  <div className="mt-3 space-y-2.5 border-t border-stone-200 pt-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                      <span className="font-semibold text-stone-700">
-                        {lang === 'ko' ? '방금 녹음한 내 실제 목소리 듣기' : 'Play Back Your Recorded Voice'}
-                      </span>
-                      {whisperBusy && (
-                        <span className="inline-flex items-center gap-1.5 font-semibold text-[#1B365D]">
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                          {lang === 'ko'
-                            ? 'Whisper 서버 정밀 전사 · 음향 유창성 분석 중...'
-                            : 'Transcribing with Whisper Acoustic STT...'}
-                        </span>
-                      )}
-                      {whisperMetrics && !whisperBusy && (
-                        <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-800">
-                          ✓ Whisper Acoustic Verified ({whisperMetrics.engine})
-                        </span>
-                      )}
-                    </div>
-                    <audio controls src={recordedAudioUrl} className="h-8 w-full" />
-
-                    {whisperMetrics && (
-                      <div className="grid grid-cols-2 gap-2 rounded-lg border border-stone-200 bg-[#FAF9F6] p-3 text-[11px] sm:grid-cols-4">
-                        <div>
-                          <div className="text-stone-500">{lang === 'ko' ? '말하기 속도' : 'Speech Rate'}</div>
-                          <div className="mt-0.5 font-mono text-sm font-bold text-stone-900">
-                            {whisperMetrics.wpm} WPM
-                          </div>
-                          <div className="text-[10px] text-stone-500">
-                            {whisperMetrics.wpm >= 120 && whisperMetrics.wpm <= 165
-                              ? lang === 'ko'
-                                ? '적정 속도 (120–165)'
-                                : 'Ideal zone'
-                              : whisperMetrics.wpm < 120
-                                ? lang === 'ko'
-                                  ? '다소 느림'
-                                  : 'Slightly slow'
-                                : lang === 'ko'
-                                  ? '다소 빠름'
-                                  : 'Fast'}
-                          </div>
-                        </div>
-                        <div>
-                          <div className="text-stone-500">{lang === 'ko' ? '음향 명료도' : 'Acoustic Clarity'}</div>
-                          <div className="mt-0.5 font-mono text-sm font-bold text-[#1B365D]">
-                            {whisperMetrics.clarityPct}%
-                          </div>
-                          <div className="text-[10px] text-stone-500">
-                            {whisperMetrics.durationSec}s · {whisperMetrics.wordCount}w
-                          </div>
-                        </div>
-                        <div>
-                          <div className="text-stone-500">{lang === 'ko' ? '긴 침묵 (>1.2s)' : 'Long Pauses'}</div>
-                          <div className="mt-0.5 font-mono text-sm font-bold text-stone-900">
-                            {whisperMetrics.longPauses}{lang === 'ko' ? '회' : 'x'}
-                          </div>
-                          <div className="text-[10px] text-stone-500">
-                            {whisperMetrics.longPauses <= 1
-                              ? lang === 'ko'
-                                ? '매끄러운 흐름'
-                                : 'Smooth flow'
-                              : lang === 'ko'
-                                ? '연결어 활용 권장'
-                                : 'Use connectors'}
-                          </div>
-                        </div>
-                        <div>
-                          <div className="text-stone-500">{lang === 'ko' ? '필러 (um/uh/like)' : 'Fillers'}</div>
-                          <div className="mt-0.5 font-mono text-sm font-bold text-stone-900">
-                            {whisperMetrics.fillerCount}{lang === 'ko' ? '회' : 'x'}
-                          </div>
-                          <div className="truncate text-[10px] text-stone-500">
-                            {whisperMetrics.fillerWords.length > 0
-                              ? whisperMetrics.fillerWords.slice(0, 3).join(', ')
-                              : lang === 'ko'
-                                ? '감지 없음'
-                                : 'None'}
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {micNotice && (
-                  <p className="mt-2 text-xs font-medium text-amber-800">{micNotice}</p>
-                )}
-
-                {!recording && combinedLiveText.length >= 6 && (
-                  <div className="mt-3 flex justify-end">
-                    <button
-                      type="button"
-                      disabled={evaluating}
-                      onClick={() =>
-                        void runSpeakingEvaluation(
-                          combinedLiveText,
-                          Math.max(12, elapsedSec || currentPrompt.speakSec - remainSec),
-                          Math.max(10, speakingSec || 12),
-                          longPauses
-                        )
-                      }
-                      className="inline-flex items-center gap-1.5 rounded bg-[#1B365D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#142947] disabled:opacity-40"
-                    >
-                      {evaluating ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Sparkles className="h-3.5 w-3.5" />
-                      )}
-                      {evaluating
-                        ? lang === 'ko'
-                          ? 'AI 채점 중...'
-                          : 'Grading...'
-                        : lang === 'ko'
-                          ? '답변 AI 정밀 채점 + 꼬리질문'
-                          : 'Grade Spoken Answer + Follow-Up'}
-                    </button>
-                  </div>
-                )}
-              </div>
+              )}
             </div>
           </div>
         </div>
       </div>
 
-      {/* 2. Post-Submission AI Feedback + Response-Driven Pronunciation + Auto-Spoken Follow-Up */}
-      {vadMetrics && aiFeedback && (
+      {/* 2. Text-only feedback, never an acoustic or official grade */}
+      {aiFeedback && (
         <section className="space-y-4 rounded-md border border-stone-300 bg-white p-6 shadow-sm text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 pb-3">
             <div className="flex items-center gap-2">
               <h3 className="font-serif text-lg font-bold text-stone-900">
-                {lang === 'ko' ? 'AI Speaking 평가 및 실시간 꼬리질문' : 'AI Speaking Review & Follow-Up'}
+                {lang === 'ko' ? 'AI 텍스트 코칭과 꼬리질문' : 'AI Text Review & Follow-Up'}
               </h3>
               <RoleBadge role="ai" lang={lang} />
             </div>
             <span className="rounded bg-[#1B365D] px-3 py-1 font-mono text-xs font-bold text-white">
-              Est. Band {aiFeedback.estimatedBand.toFixed(1)} · {aiFeedback.modelUsed} ({aiFeedback.latencyMs}ms)
+              {lang === 'ko' ? '점수 미산정 · 전사 기준' : 'No score · transcript only'} · {aiFeedback.modelUsed}
             </span>
           </div>
 
@@ -1171,22 +790,20 @@ export const SpeakingLabView: React.FC<SpeakingLabViewProps> = ({
                 <div className="rounded border border-stone-200 bg-[#FAF9F6] p-3">
                   <div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-stone-500">
                     {lang === 'ko'
-                      ? '내 발화 vs AI 교정 인라인 문법 Diff (빨강 삭제 → 초록 교정 · 실수 노트 자동 저장)'
-                      : 'Spoken Grammar Diff (Removed → Upgraded · Auto-Logged)'}
+                      ? '확인한 전사와 AI 수정 제안 비교'
+                      : 'Confirmed transcript versus AI suggested rewrite'}
                   </div>
                   <WritingDiffView
-                    original={combinedLiveText || transcript}
+                    original={transcript}
                     upgraded={aiFeedback.upgradedAnswer}
                   />
                 </div>
-                <AudioPlayerBar
-                  lang={lang}
-                  text={aiFeedback.upgradedAnswer}
-                  accent={accent}
-                  speed={policy.playbackSpeed}
-                  autoPlay={false}
-                  label={lang === 'ko' ? '모범 발화 음성 듣기' : 'Listen'}
-                />
+                {feedbackAudio==='example'?<AudioPlayerBar
+                  lang={lang} text={aiFeedback.upgradedAnswer} accent={accent} speed={policy.playbackSpeed}
+                  autoPlay={true} label={lang === 'ko' ? '수정 예시 음성 다시 듣기' : 'Replay spoken example'}
+                />:<button type="button" className="rounded border border-stone-300 px-2 py-1" onClick={()=>setFeedbackAudio('example')}>
+                  {lang==='ko'?'외부 음성 합성으로 예시 듣기':'Play example using external TTS'}
+                </button>}
               </div>
             </div>
 
@@ -1195,8 +812,8 @@ export const SpeakingLabView: React.FC<SpeakingLabViewProps> = ({
                 <div className="space-y-2 rounded border border-stone-300 bg-[#FAF9F6] p-3.5">
                   <div className="font-bold text-stone-900">
                     {lang === 'ko'
-                      ? '방금 말한 단어 기반 발음·강세 피드백'
-                      : 'Word-Stress Extracted From Your Answer'}
+                      ? '전사에 나온 단어 · 발음 연습 예시 (실제 발음 평가는 아님)'
+                      : 'Words from the transcript to practice (not a pronunciation assessment)'}
                   </div>
                   <div className="grid gap-2 sm:grid-cols-2">
                     {responsePronunciationDrills.map((d) => (
@@ -1225,20 +842,18 @@ export const SpeakingLabView: React.FC<SpeakingLabViewProps> = ({
               <div className="space-y-2 rounded border border-[#1B365D]/30 bg-[#EFF4FA] p-4">
                 <div className="font-bold text-[#1B365D]">
                   {lang === 'ko'
-                    ? '면접관 실시간 꼬리질문 (자동 음성 재생)'
-                    : 'Examiner Follow-Up (Auto-Spoken)'}
+                    ? '면접관 꼬리질문'
+                    : 'Examiner Follow-Up'}
                 </div>
                 <p className="exam-serif text-sm font-semibold text-stone-900">
                   “{aiFeedback.followUpQuestion}”
                 </p>
-                <AudioPlayerBar
-                  lang={lang}
-                  text={aiFeedback.followUpQuestion}
-                  accent={accent}
-                  speed={policy.playbackSpeed}
-                  autoPlay={true}
-                  label={lang === 'ko' ? '꼬리질문 다시 듣기' : 'Replay Follow-Up'}
-                />
+                {feedbackAudio==='followup'?<AudioPlayerBar
+                  lang={lang} text={aiFeedback.followUpQuestion} accent={accent} speed={policy.playbackSpeed}
+                  autoPlay={true} label={lang === 'ko' ? '꼬리질문 다시 듣기' : 'Replay Follow-Up'}
+                />:<button type="button" className="rounded border border-stone-300 px-2 py-1" onClick={()=>setFeedbackAudio('followup')}>
+                  {lang==='ko'?'외부 음성 합성으로 꼬리질문 듣기':'Play follow-up using external TTS'}
+                </button>}
               </div>
             </div>
           </div>

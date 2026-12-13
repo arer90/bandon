@@ -1,0 +1,25 @@
+.tb-se{display:grid;gap:.8rem;min-width:0;margin:1rem 0;color:var(--tb-ink,#142837)}
+.tb-se-top,.tb-se-confirm{display:flex;align-items:flex-start;gap:.65rem}
+.tb-se-top p{margin:0;color:var(--tb-soft,#455661);font-size:.84rem}
+.tb-se-top h3{margin:0 0 .26rem}
+.tb-se-icon{display:grid;place-items:center;width:34px;height:34px;background:#e2f1ec;color:#12665b;border-radius:9px;flex:0 0 auto}
+.tb-se-recording,.tb-se-cloud,.tb-se-candidate{border:1px solid var(--tb-edge,#dce5e9);border-radius:12px;background:var(--tb-wash,#f6f9fa);padding:.75rem}
+.tb-se-recording audio{width:100%;margin:0}
+.tb-se-wave{height:38px;display:flex;align-items:center;gap:2px;margin-bottom:.4rem;overflow:hidden}
+.tb-se-wave i{flex:1;min-width:2px;border-radius:2px;background:#679b90;opacity:.68}
+.tb-se-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.4rem;margin:.65rem 0}
+.tb-se-metrics>div{min-width:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:.15rem .3rem;align-items:center;border-radius:8px;padding:.45rem;background:#fff;border:1px solid var(--tb-edge,#dce5e9)}
+.tb-se-metrics span{font-size:.75rem;line-height:1.35}
+.tb-se-metrics strong{grid-column:2;font-variant-numeric:tabular-nums}
+.tb-se p.tb-se-note{font-size:.78rem;margin:0;color:var(--tb-soft,#455661)}
+.tb-se-note>svg{display:inline;vertical-align:middle}
+.tb-se-cloud summary{display:flex;align-items:center;gap:.4rem;font-weight:650;cursor:pointer}
+.tb-se-cloud summary:after{content:'▾';margin-left:auto}
+.tb-se-cloud[open] summary:after{content:'▴'}
+.tb-se-candidate{margin:.55rem 0;background:#fff}
+.tb-se-candidate p{overflow-wrap:anywhere;white-space:pre-wrap}
+.tb-se .tb-field{margin:0}
+.tb-se-check{display:flex;align-items:flex-start;gap:.5rem;font-size:.84rem;line-height:1.4;margin:.3rem 0}
+.tb-se-check input{margin:.13rem 0 0;flex:0 0 auto;accent-color:#12665b}
+.tb-se-confirm{align-items:center;flex-wrap:wrap}
+@media(max-width:430px){.tb-se-metrics{grid-template-columns:1fr}.tb-se-metrics>div{grid-template-columns:auto minmax(0,1fr) auto}.tb-se-metrics strong{grid-column:auto}}

@@ -1,0 +1,16 @@
+import {readFileSync,writeFileSync,readdirSync} from 'node:fs';
+import {resolve} from 'node:path';
+const output=process.argv[2];
+if(!output)throw Error('Specify the standalone HTML output path');
+let html=readFileSync('dist-offline/index.html','utf8');
+const script=html.match(/<script[^>]*src="([^"]+)"[^>]*><\/script>/);
+if(!script)throw Error('No script in offline build');
+html=html.replace(script[0],'');
+const css=html.match(/<link rel="stylesheet"[^>]*href="([^"]+)"[^>]*>/);
+if(!css)throw Error('No CSS in offline build');
+html=html.replace(css[0],()=>'<style>'+readFileSync(resolve('dist-offline',css[1]),'utf8')+'</style>');
+const encoded=Object.fromEntries(readdirSync('public/audio/toefl-fixed').filter(n=>n.endsWith('.mp3')).map(n=>[n.slice(0,-4),'data:audio/mpeg;base64,'+readFileSync('public/audio/toefl-fixed/'+n).toString('base64')]));
+const js=readFileSync(resolve('dist-offline',script[1]),'utf8').replace(/<\/script/gi,'<\\/script');
+html=html.replace('</body>',() => '<script>window.__BANDON_OFFLINE_AUDIO__='+JSON.stringify(encoded)+';</script><script type="module">'+js+'</script></body>');
+writeFileSync(output,html);
+console.log('Portable HTML: '+output);

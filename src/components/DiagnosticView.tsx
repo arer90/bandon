@@ -1,11 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Check,
   Clock,
-  Loader2,
   Lock,
-  Mic,
-  MicOff,
+  Pause,
+  Play,
   Shuffle,
 } from 'lucide-react';
 import type { ExamTrack, Lang } from '../types/bandon';
@@ -18,7 +17,6 @@ import {
   type DiagnosticFormPool,
   type FoundationDiagnosticItem,
 } from '../data/diagnosticPools';
-import { startLiveEnglishStt, type LiveSttHandle } from '../engines/liveSpeechStt';
 import { pick } from '../i18n/translations';
 import { AudioPlayerBar } from './AudioPlayerBar';
 
@@ -46,7 +44,6 @@ export const DiagnosticView: React.FC<DiagnosticViewProps> = ({
   lang,
   exam,
   focusSections,
-  selectedModel,
   playbackSpeed,
   onCompleteDiagnostic,
   onSaveSpokenLog,
@@ -83,50 +80,22 @@ export const DiagnosticView: React.FC<DiagnosticViewProps> = ({
   const [mcqChoice, setMcqChoice] = useState('');
   const [wrEssay, setWrEssay] = useState('');
   const [spResponse, setSpResponse] = useState('');
-  const [spInterim, setSpInterim] = useState('');
   const [spRemainSec, setSpRemainSec] = useState(45);
   const [spTimerActive, setSpTimerActive] = useState(false);
-  const sttRef = useRef<LiveSttHandle | null>(null);
-
-  const stopDiagStt = () => {
-    if (sttRef.current) {
-      sttRef.current.stop();
-      sttRef.current = null;
-    }
-  };
-
-  const startDiagSpeakingAuto = () => {
-    setSpTimerActive(true);
-    stopDiagStt();
-    sttRef.current = startLiveEnglishStt({
-      locale: exam === 'ielts' ? 'en-GB' : 'en-US',
-      onUpdate: (finalTxt, interim) => {
-        setSpResponse(finalTxt);
-        setSpInterim(interim);
-      },
-    });
-  };
-
-  useEffect(() => () => stopDiagStt(), []);
-
-  const [gradingAi, setGradingAi] = useState(false);
   const [collected, setCollected] = useState<AttemptRecord[]>([]);
+  const [ungraded,setUngraded] = useState<Array<{slot:'wr'|'sp'; prompt:string; answer:string}>>([]);
+
+  const startSpeakingTimer=()=>setSpTimerActive(true);
 
   const currentSlot = stage1Slots[slotIdx];
   const currentFoundation = foundationQueue[fndIdx];
 
-  // Auto-start Speaking timer + live voice STT cleanly when entering the Speaking step
+  // Audio playback can start the practice clock; it cannot start a microphone.
   useEffect(() => {
-    if (phase !== 'stage1' || currentSlot !== 'sp') {
-      stopDiagStt();
-      return;
-    }
-    const safety = window.setTimeout(() => {
-      if (!spTimerActive) startDiagSpeakingAuto();
-    }, 5500);
+    if (phase !== 'stage1' || currentSlot !== 'sp') return;
+    const safety = window.setTimeout(startSpeakingTimer, 5500);
     return () => window.clearTimeout(safety);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase, currentSlot]);
+  }, [phase,currentSlot,slotIdx]);
 
   // Stage 1 countdown (Stage 2 has ZERO timer!)
   useEffect(() => {
@@ -156,14 +125,14 @@ export const DiagnosticView: React.FC<DiagnosticViewProps> = ({
     setSpRemainSec(45);
     setSpTimerActive(false);
     setCollected([]);
+    setUngraded([]);
   };
 
   const fmt = (sec: number) =>
     `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
 
-  const pushStage1RecordAndAdvance = (rec: AttemptRecord) => {
-    const nextCollected = [...collected, rec];
-    setCollected(nextCollected);
+  const pushStage1RecordAndAdvance = (rec?: AttemptRecord) => {
+    if(rec)setCollected(prev=>[...prev,rec]);
     setMcqChoice('');
     setWrEssay('');
     setSpResponse('');
@@ -180,7 +149,7 @@ export const DiagnosticView: React.FC<DiagnosticViewProps> = ({
     }
   };
 
-  const handleSubmitStage1 = async () => {
+  const handleSubmitStage1 = () => {
     if (currentSlot === 'rc') {
       const q = formPool.rcHard;
       const correct = mcqChoice === q.correctAnswer;
@@ -223,109 +192,14 @@ export const DiagnosticView: React.FC<DiagnosticViewProps> = ({
       return;
     }
 
-    if (currentSlot === 'wr') {
-      setGradingAi(true);
-      const trimmed = wrEssay.trim();
-      const wordCount = trimmed ? trimmed.split(/\s+/).length : 0;
-      const hasCounter = /\b(however|although|admittedly|nevertheless|while|yet)\b/i.test(trimmed);
-      let band = wordCount < 15 ? 4.0 : hasCounter && wordCount >= 40 ? 6.5 : 5.5;
-
-      if (wordCount >= 15) {
-        try {
-          const res = await fetch('/api/v1/local-llm/writing-coach', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              essay: trimmed,
-              model: selectedModel,
-              policy: { exam, feedbackDepth: 'top2', wordUpgradeEnabled: true },
-              lang,
-            }),
-          });
-          if (res.ok) {
-            const j = (await res.json()) as { parsed?: { estimatedBand?: number } };
-            if (typeof j.parsed?.estimatedBand === 'number') band = j.parsed.estimatedBand;
-          }
-        } catch {
-          // fallback deterministic band
-        }
-      }
-      setGradingAi(false);
-
-      pushStage1RecordAndAdvance({
-        id: `diag_${Date.now()}_wr`,
-        timestamp: new Date().toLocaleTimeString('en-GB', { hour12: false }),
-        source: 'diagnostic',
-        exam,
-        section: exam === 'gre' ? 'awa' : 'writing',
-        itemId: formPool.wrPrompt.id,
-        patternTag: `${exam}_writing_counterarg`,
-        patternLabel: {
-          ko: `${exam.toUpperCase()} WR 하드 (3분 · Form ${formPool.formId})`,
-          en: `${exam.toUpperCase()} Hard WR (3m · Form ${formPool.formId})`,
-        },
-        correct: band >= 6.5 && hasCounter,
-        elapsedSec: Math.max(1, itemElapsedSec),
-        paceLimitSec: 180,
-        userAnswer: wordCount === 0 ? '(미작성)' : `${wordCount} words · Est. Band ${band.toFixed(1)}`,
-        correctAnswer: hasCounter ? 'Counterargument + 40+ words' : 'Needs concession/counterargument',
-      });
-      return;
-    }
-
-    if (currentSlot === 'sp') {
-      stopDiagStt();
-      setSpTimerActive(false);
-      setGradingAi(true);
-      const trimmed = `${spResponse} ${spInterim}`.trim();
-      setSpInterim('');
-      if (trimmed.length >= 8) {
-        onSaveSpokenLog(formPool.spPrompt.prompt, trimmed);
-      }
-      const wordCount = trimmed ? trimmed.split(/\s+/).length : 0;
-      let band = wordCount < 10 ? 4.5 : wordCount >= 30 ? 6.5 : 5.5;
-
-      if (wordCount >= 10) {
-        try {
-          const res = await fetch('/api/v1/local-llm/speaking-coach', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              exam,
-              prompt: formPool.spPrompt.prompt,
-              transcript: trimmed,
-              model: selectedModel,
-              lang,
-            }),
-          });
-          if (res.ok) {
-            const j = (await res.json()) as { feedback?: { estimatedBand?: number } };
-            if (typeof j.feedback?.estimatedBand === 'number') band = j.feedback.estimatedBand;
-          }
-        } catch {
-          // fallback
-        }
-      }
-      setGradingAi(false);
-
-      pushStage1RecordAndAdvance({
-        id: `diag_${Date.now()}_sp`,
-        timestamp: new Date().toLocaleTimeString('en-GB', { hour12: false }),
-        source: 'diagnostic',
-        exam,
-        section: 'speaking',
-        itemId: formPool.spPrompt.id,
-        patternTag: `${exam}_speaking_fluency`,
-        patternLabel: {
-          ko: `${exam.toUpperCase()} SP 하드 (45초 · Form ${formPool.formId})`,
-          en: `${exam.toUpperCase()} Hard SP (45s · Form ${formPool.formId})`,
-        },
-        correct: band >= 6.5,
-        elapsedSec: Math.max(1, itemElapsedSec),
-        paceLimitSec: 45,
-        userAnswer: wordCount === 0 ? '(미응답)' : `${wordCount} words · Est. Band ${band.toFixed(1)}`,
-        correctAnswer: 'Band 6.5+ fluency & concrete example',
-      });
+    if (currentSlot === 'wr' || currentSlot === 'sp') {
+      const prompt = currentSlot === 'wr' ? formPool.wrPrompt.prompt : formPool.spPrompt.prompt;
+      const answer = (currentSlot === 'wr' ? wrEssay : spResponse).trim();
+      // AttemptRecord is an objective correct/incorrect record. Do not turn
+      // a typed draft, transcript length, or missing audio into an exam score.
+      setUngraded(prev=>[...prev,{slot:currentSlot,prompt,answer}]);
+      if(currentSlot==='sp'&&answer.length>=8)onSaveSpokenLog(prompt,answer);
+      pushStage1RecordAndAdvance();
     }
   };
 
@@ -377,14 +251,15 @@ export const DiagnosticView: React.FC<DiagnosticViewProps> = ({
             {exam.toUpperCase()} · Diagnostic Complete (Random Pool Form {formPool.formId} / 5)
           </div>
           <h2 className="mt-1 font-serif text-2xl font-bold text-stone-900">
-            {lang === 'ko'
-              ? `진단 완료 — ${passCount} / ${collected.length} 통과`
-              : `Diagnostic Complete — ${passCount} / ${collected.length} Passed`}
+            {collected.length===0
+              ? (lang==='ko'?'연습 완료 · 집계할 객관식 응답 없음':'Practice complete · no keyed answers scored')
+              : lang==='ko'?`연습 결과 · 객관식 ${passCount} / ${collected.length} 정답`
+                : `Practice complete · ${passCount} / ${collected.length} keyed answers correct`}
           </h2>
           <p className="mt-1 text-xs text-stone-600">
             {lang === 'ko'
-              ? '1단계(12분 영역별 하드 세션)와 2단계(무제한 기초 어휘·문법·해독) 결과가 개인 보드 매트릭스에 자동 저장되었습니다.'
-              : 'Both Stage 1 (12m Hard Sessions) and Stage 2 (Untimed Foundation) results are logged on your Personal Board.'}
+              ? '정답이 있는 문항만 집계됩니다. 쓰기·말하기는 원답을 보여주되 공식 점수나 합격·불합격을 표시하지 않습니다.'
+              : 'Only keyed items enter scored history. Writing and speaking have no official score or pass/fail result in this practice.'}
           </p>
         </div>
 
@@ -411,11 +286,20 @@ export const DiagnosticView: React.FC<DiagnosticViewProps> = ({
                     : 'bg-rose-100 text-rose-900'
                 }`}
               >
-                {rec.correct ? 'PASS' : 'WEAK'}
+                {rec.correct ? (lang==='ko'?'정답':'CORRECT') : (lang==='ko'?'오답':'INCORRECT')}
               </span>
             </div>
           ))}
         </div>
+
+        {ungraded.length>0&&<div className="mt-4 space-y-2">
+          {ungraded.map(({slot,prompt,answer})=><section key={slot} className="rounded border border-stone-200 bg-[#FAF9F6] p-4 text-sm">
+            <h3 className="font-semibold">{slot==='wr'?'Writing':'Speaking'} · {lang==='ko'?'점수 미산정':'No score assigned'}</h3>
+            <p className="mt-1 text-stone-700">{prompt}</p>
+            <p className="mt-2 whitespace-pre-wrap">{answer||(lang==='ko'?'답안이 입력되지 않았습니다.':'No answer was entered.')}</p>
+            {slot==='sp'&&<p className="mt-1 text-xs text-stone-600">{lang==='ko'?'입력한 전사만 표시합니다. 발음·억양·유창성은 평가하지 않았습니다.':'This is the entered transcript, not feedback on pronunciation, intonation, or fluency.'}</p>}
+          </section>)}
+        </div>}
 
         <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
           <button
@@ -436,8 +320,8 @@ export const DiagnosticView: React.FC<DiagnosticViewProps> = ({
               >
                 <Lock className="h-3.5 w-3.5" />
                 {lang === 'ko'
-                  ? `취약 영역(${weakSections.map((s) => s.toUpperCase()).join('·')})만 집중 잠금`
-                  : `Lock Weak Skills`}
+                  ? `오답 영역(${weakSections.map((s) => s.toUpperCase()).join('·')}) 다시 연습`
+                  : 'Practice missed areas'}
               </button>
             )}
             <button
@@ -556,7 +440,7 @@ export const DiagnosticView: React.FC<DiagnosticViewProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
           <div className="flex flex-wrap items-center gap-2.5">
             <span className="rounded bg-white/15 px-2 py-0.5 font-mono font-bold">
-              STAGE 1 (12m Hard) · Form {formPool.formId} / {DIAGNOSTIC_FIVE_FORMS.length}
+              STAGE 1 ({stage1Slots.length*3}m Practice) · Form {formPool.formId} / {DIAGNOSTIC_FIVE_FORMS.length}
             </span>
             <span className="font-bold">
               {lang === 'ko' ? formPool.themeKo : formPool.themeEn}
@@ -628,7 +512,7 @@ export const DiagnosticView: React.FC<DiagnosticViewProps> = ({
                   accent={formPool.formId === 'B' || formPool.formId === 'D' ? 'uk_male' : 'us_male'}
                   speed={playbackSpeed}
                   autoPlay={true}
-                  label={lang === 'ko' ? '실제 시험 음원 (진입 즉시 자동 재생)' : 'Lecture Audio (Auto-Playing)'}
+                  label={lang === 'ko' ? '연습 음원 (자동 재생)' : 'Practice Audio (Auto-Playing)'}
                 />
               )}
               <div className="whitespace-pre-line exam-serif text-[15px] leading-7 text-stone-800">
@@ -679,7 +563,7 @@ export const DiagnosticView: React.FC<DiagnosticViewProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 pb-3">
             <div>
               <div className="text-[11px] font-bold uppercase tracking-widest text-stone-500">
-                {formPool.wrPrompt.title} · Evaluated by {selectedModel}
+                {formPool.wrPrompt.title} · {lang==='ko'?'연습 답안 · 자동 채점 없음':'Practice draft · no automatic score'}
               </div>
               <p className="mt-1.5 exam-serif text-base font-bold text-stone-900">
                 “{formPool.wrPrompt.prompt}”
@@ -693,6 +577,7 @@ export const DiagnosticView: React.FC<DiagnosticViewProps> = ({
 
           <textarea
             rows={7}
+            aria-label={lang==='ko'?'쓰기 연습 답안':'Writing practice response'}
             value={wrEssay}
             onChange={(e) => setWrEssay(e.target.value)}
             placeholder={
@@ -706,22 +591,12 @@ export const DiagnosticView: React.FC<DiagnosticViewProps> = ({
           <div className="flex justify-end">
             <button
               type="button"
-              disabled={gradingAi}
               onClick={() => void handleSubmitStage1()}
               className="inline-flex items-center gap-1.5 rounded bg-[#1B365D] px-5 py-2.5 text-xs font-semibold text-white disabled:opacity-50"
             >
-              {gradingAi && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              {gradingAi
-                ? lang === 'ko'
-                  ? `${selectedModel} 채점 중...`
-                  : 'Scoring...'
-                : slotIdx + 1 < stage1Slots.length
-                  ? lang === 'ko'
-                    ? 'Writing 제출 → Speaking 진단'
-                    : 'Submit Writing → Speaking'
-                  : lang === 'ko'
-                    ? 'Writing 제출 → 2단계 기초 진단(무제한)'
-                    : 'Submit Writing → Stage 2 Untimed'}
+              {slotIdx + 1 < stage1Slots.length
+                ? (lang==='ko'?'쓰기 답안 제출 → 다음 영역':'Submit writing → next section')
+                : (lang==='ko'?'쓰기 답안 제출 → 2단계':'Submit writing → stage 2')}
             </button>
           </div>
         </div>
@@ -731,7 +606,7 @@ export const DiagnosticView: React.FC<DiagnosticViewProps> = ({
       {currentSlot === 'sp' && (
         <div className="mx-auto max-w-3xl space-y-5 p-8 text-center">
           <div className="text-xs font-bold uppercase tracking-widest text-stone-500">
-            {formPool.spPrompt.title} · Official CBT Speaking Screen
+            {formPool.spPrompt.title} · {lang==='ko'?'말하기 연습 (공식 채점 없음)':'Speaking practice (not officially scored)'}
           </div>
 
           {/* Big Centered CBT Speaking Prompt Card */}
@@ -747,9 +622,9 @@ export const DiagnosticView: React.FC<DiagnosticViewProps> = ({
                 accent="us_female"
                 speed={playbackSpeed}
                 autoPlay={true}
-                onEnded={startDiagSpeakingAuto}
-                onAutoplayBlocked={startDiagSpeakingAuto}
-                label={lang === 'ko' ? '면접관 질문 (종료 시 자동 타이머·음성인식)' : 'Examiner Prompt (Auto-Starts Timer & STT)'}
+                onEnded={startSpeakingTimer}
+                onAutoplayBlocked={startSpeakingTimer}
+                label={lang === 'ko' ? '면접관 질문 (종료 시 타이머 시작)' : 'Examiner prompt (starts the timer only)'}
               />
             </div>
 
@@ -766,65 +641,38 @@ export const DiagnosticView: React.FC<DiagnosticViewProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  if (spTimerActive) {
-                    stopDiagStt();
-                    setSpTimerActive(false);
-                  } else {
-                    startDiagSpeakingAuto();
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 rounded bg-rose-700 px-5 py-2 text-xs font-semibold text-white hover:bg-rose-800"
+                onClick={() => setSpTimerActive(v=>!v)}
+                disabled={spRemainSec<=0}
+                className="inline-flex items-center gap-1.5 rounded bg-rose-700 px-5 py-2 text-xs font-semibold text-white hover:bg-rose-800 disabled:opacity-50"
               >
-                {spTimerActive ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
-                {spTimerActive
-                  ? lang === 'ko'
-                    ? '● 음성 실시간 인식 중 (클릭 시 일시정지)'
-                    : '● Listening Live (Pause)'
-                  : lang === 'ko'
-                    ? '45초 타이머 + 음성 인식 시작'
-                    : 'Start 45s Timer & Live STT'}
+                {spTimerActive ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                {spTimerActive?(lang==='ko'?'연습 타이머 일시정지':'Pause practice timer'):
+                  (lang==='ko'?'연습 타이머 시작':'Start practice timer')}
               </button>
             </div>
           </div>
 
           <div className="rounded border border-stone-300 bg-white p-4 text-left">
-            <div className="mb-1 text-[11px] font-bold text-[#1B365D]">
-              {lang === 'ko'
-                ? '실시간 음성 인식 결과 (말하면 바로 자동 입력 · 필요 시 수정 가능)'
-                : 'Live Speech-to-Text Capture (Speak Directly)'}
-            </div>
-            <textarea
-              rows={3}
-              value={`${spResponse}${spInterim ? ` ${spInterim}` : ''}`}
-              onChange={(e) => {
-                setSpResponse(e.target.value);
-                setSpInterim('');
-              }}
-              placeholder={
-                lang === 'ko'
-                  ? '질문이 끝나면 타이머와 마이크가 자동으로 켜집니다. 영어로 바로 말하세요...'
-                  : 'Timer & mic start automatically after prompt — just speak in English...'
-              }
+            <label htmlFor="diag-speaking-transcript" className="mb-1 block text-[11px] font-bold text-[#1B365D]">
+              {lang==='ko'?'말한 문장 직접 입력 또는 붙여넣기 (선택)':'Type or paste what you actually said (optional)'}
+            </label>
+            <textarea id="diag-speaking-transcript" rows={3} value={spResponse} maxLength={2000} spellCheck={false}
+              aria-describedby="diag-speaking-privacy" onChange={e=>setSpResponse(e.target.value)}
+              placeholder={lang==='ko'?'실수를 고치지 말고 실제로 말한 내용을 적으세요…':'Keep any mistakes; enter what you actually spoke…'}
               className="w-full rounded border border-stone-200 bg-white p-2.5 exam-serif text-sm leading-relaxed text-stone-900 focus:border-[#1B365D] focus:outline-none"
             />
+            <p id="diag-speaking-privacy" className="mt-1 text-xs text-stone-600">{lang==='ko'
+              ?'이 단계에서는 타이머만 동작합니다. 마이크를 켜거나 전사를 외부로 보내지 않으며 말하기 점수를 표시하지 않습니다.'
+              :'This step only uses a timer. It does not activate the mic or send your transcript to an AI service and does not assign a speaking score.'}</p>
           </div>
 
           <div className="flex justify-end">
             <button
               type="button"
-              disabled={gradingAi}
               onClick={() => void handleSubmitStage1()}
               className="inline-flex items-center gap-1.5 rounded bg-[#1B365D] px-6 py-2.5 text-xs font-semibold text-white disabled:opacity-50"
             >
-              {gradingAi && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              {gradingAi
-                ? lang === 'ko'
-                  ? `${selectedModel} 채점 중...`
-                  : 'Scoring...'
-                : lang === 'ko'
-                  ? '1단계 완료 → 2단계 기초(어휘·문법·해독 무제한) 시작'
-                  : 'Finish Stage 1 → Start Stage 2 (Untimed Foundation)'}
+              {lang==='ko'?'1단계 완료 → 2단계 기초(어휘·문법·해독) 시작':'Finish stage 1 → start untimed foundation'}
             </button>
           </div>
         </div>

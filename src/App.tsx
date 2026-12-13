@@ -41,15 +41,21 @@ import { pick, UI_COPY } from './i18n/translations';
 import { ExamOnboardingView } from './components/ExamOnboardingView';
 import { DashboardView } from './components/DashboardView';
 import { AccountAuthModal } from './components/AccountAuthModal';
+import type { StudioTab } from './components/ToeflStudio';
+import type { Track } from './data/toefl2026';
 import { MicroSprintModal } from './components/MicroSprintModal';
 import { getAiRuntimePrefs, setAiRuntimePrefs } from './engines/aiRuntimePrefs';
-import { getSavedPlanTier, savePlanTier, type PlanTier } from './engines/planTier';
+import { mergeBandOnStudyState } from './engines/studyStateMerge';
+import { ExamCriteriaGuide } from './components/ExamCriteriaGuide';
 import type { GrammarMistakeEntry } from './engines/grammarMistakeLog';
 import {
   getSupabaseClient,
   pullCloudUserState,
   pushCloudUserState,
+  withdrawToeflBenchmark,
 } from './engines/supabaseSync';
+
+const ToeflStudio = lazy(() => import('./components/ToeflStudio').then(m=>({default:m.ToeflStudio})));
 
 const DiagnosticView = lazy(() =>
   import('./components/DiagnosticView').then((m) => ({ default: m.DiagnosticView }))
@@ -68,7 +74,7 @@ const WeaknessPrescriptionView = lazy(() =>
   }))
 );
 
-type TabId = 'board' | 'practice' | 'mock' | 'prescription';
+type TabId = StudioTab;
 
 const ATTEMPTS_KEY = 'bandon_attempts_v3';
 const EXAM_CHOSEN_KEY = 'bandon_exam_chosen_v3';
@@ -100,6 +106,7 @@ export default function App() {
     }
   });
   const [activeTab, setActiveTab] = useState<TabId>('board');
+  const [navigationVersion,setNavigationVersion]=useState(0);
   const [runningDiagnostic, setRunningDiagnostic] = useState<boolean>(false);
   const [practiceTargetSection, setPracticeTargetSection] = useState<ExamSection | undefined>(
     undefined
@@ -125,16 +132,17 @@ export default function App() {
   const [serverWaking, setServerWaking] = useState<boolean>(false);
   const [authModalOpen, setAuthModalOpen] = useState<boolean>(false);
   const [authModalTab, setAuthModalTab] = useState<'account' | 'ai_engine' | 'plans'>('account');
-  const [planTier, setPlanTier] = useState<PlanTier>(() => getSavedPlanTier());
   const [prefsOpen, setPrefsOpen] = useState<boolean>(false);
   const [aiPrefsTick, setAiPrefsTick] = useState<number>(0);
+  const [toeflFocus, setToeflFocus] = useState(false);
+  const [useLegacyClinic, setUseLegacyClinic] = useState(false);
   const [sprintOpen, setSprintOpen] = useState<boolean>(false);
   const [cloudUser, setCloudUser] = useState<User | null>(null);
   const [syncStatus, setSyncStatus] = useState<string | null>(null);
-  const syncTimerRef = useRef<number | null>(null);
 
   // Persist Policy & Hermes FSRS Memory across browser reloads via Flue `usePersistentState`
   const [policy, setPolicy] = usePersistentState<PersonalizationPolicy>(POLICY_KEY, DEFAULT_POLICY);
+  const isToefl = policy.exam === 'toefl2026';
   const [memory, setMemory] = usePersistentState<HermesMemoryState>(
     MEMORY_KEY,
     INITIAL_HERMES_MEMORY
@@ -153,64 +161,34 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [localLlmStatus]);
 
-  // Supabase Auth Session Listener & Initial Cloud Pull
   useEffect(() => {
     const client = getSupabaseClient();
     if (!client) return;
-    void client.auth.getUser().then(({ data }) => {
-      if (data.user) {
-        setCloudUser(data.user);
-        void pullCloudUserState(data.user.id).then((remote) => {
-          if (!remote) return;
-          if (remote.policy?.exam) setPolicy(remote.policy);
-          if (Array.isArray(remote.focusSections)) setFocusSections(remote.focusSections);
-          if (Array.isArray(remote.attempts) && remote.attempts.length > 0) setAttempts(remote.attempts);
-          if (remote.memory?.fsrsDeck) setMemory(remote.memory);
-          if (Array.isArray(remote.personalTemplates)) setPersonalTemplates(remote.personalTemplates);
-          if (Array.isArray(remote.spokenLogs)) setSpokenLogs(remote.spokenLogs);
-          setSyncStatus(lang === 'ko' ? '클라우드 최신 기록 복원됨' : 'Cloud state restored');
-        });
-      }
+    let mounted = true;
+    void client.auth.getSession().then(({data})=>{
+      if(mounted) setCloudUser(data.session?.user??null);
     });
-    const { data: sub } = client.auth.onAuthStateChange((_ev, session) => {
-      setCloudUser(session?.user ?? null);
+    const {data:{subscription}}=client.auth.onAuthStateChange((_event, session)=>{
+      if(mounted){setCloudUser(session?.user??null);setSyncStatus(null);}
     });
-    return () => {
-      sub.subscription.unsubscribe();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    return ()=>{mounted=false;subscription.unsubscribe()};
   }, []);
 
-  // Debounced Cloud Auto-Sync when signed in
   const syncNowToCloud = async (targetUser: User | null = cloudUser) => {
     if (!targetUser) return;
-    const res = await pushCloudUserState(targetUser.id, {
-      exam: policy.exam,
-      policy,
-      focusSections,
-      attempts,
-      memory,
-      personalTemplates,
-      spokenLogs,
-    });
-    if (res.ok) {
-      setSyncStatus(
-        `${lang === 'ko' ? '동기화 완료' : 'Synced'} · ${new Date().toLocaleTimeString('en-GB', { hour12: false })}`
-      );
+    if(!window.confirm(lang==='ko'?'이 계정과 현재 브라우저의 답안·오답·단어·템플릿을 합칠까요? 녹음 파일은 보내지 않습니다.':'Merge this browser’s answers, mistakes, vocabulary and templates with this account? Recordings are not sent.'))return;
+    setSyncStatus(lang==='ko'?'동기화 중…':'Syncing…');
+    try{
+      const remote=await pullCloudUserState(targetUser.id);
+      const merged=mergeBandOnStudyState(remote,{exam:policy.exam,policy,focusSections,attempts,memory,personalTemplates,spokenLogs});
+      const res=await pushCloudUserState(targetUser.id,merged);
+      if(!res.ok)throw Error('sync failed');
+      setAttempts(merged.attempts);setPersonalTemplates(merged.personalTemplates);setSpokenLogs(merged.spokenLogs);setMemory(merged.memory);
+      setSyncStatus(lang==='ko'?'계정과 브라우저 기록 병합 완료':'Account and browser records merged');
+    }catch{
+      setSyncStatus(lang==='ko'?'동기화 실패 · 브라우저 기록은 그대로입니다.':'Sync failed; browser records were not changed.');
     }
   };
-
-  useEffect(() => {
-    if (!cloudUser) return;
-    if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
-    syncTimerRef.current = window.setTimeout(() => {
-      void syncNowToCloud(cloudUser);
-    }, 1800);
-    return () => {
-      if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cloudUser, policy, focusSections, attempts, memory, personalTemplates, spokenLogs]);
 
   const handleExportLocalBackup = () => {
     const blob = new Blob(
@@ -276,7 +254,7 @@ export default function App() {
   }, [darkMode]);
 
   const appendAttempts = (newRecords: AttemptRecord[]) => {
-    setAttempts((prev) => [...newRecords, ...prev]);
+    setAttempts((prev) => {const keys=new Set(newRecords.map(r=>r.id));return [...newRecords, ...prev.filter(r=>!keys.has(r.id))];});
   };
 
   const handleAddWordToFsrs = (card: FSRSCard) => {
@@ -359,7 +337,9 @@ export default function App() {
       // ignore
     }
     setActiveTab('board');
-    setRunningDiagnostic(startDiag);
+    setPracticeTargetSection(chosenFocus[0]);
+    setRunningDiagnostic(startDiag && exam!=='toefl2026');
+    if(startDiag && exam==='toefl2026')setActiveTab('practice');
   };
 
   const handleResetAllLocalData = () => {
@@ -374,6 +354,7 @@ export default function App() {
         EXAM_CHOSEN_KEY,
         FOCUS_KEY,
         TEMPLATES_KEY,
+        'bandon-toefl-favorites',
         SPOKEN_KEY,
         POLICY_KEY,
         MEMORY_KEY,
@@ -394,6 +375,8 @@ export default function App() {
     setExamSelected(false);
   };
 
+  const openAccount = () => {setAuthModalTab('account');setAuthModalOpen(true);};
+  const navigateTo = (tab:StudioTab) => {setUseLegacyClinic(false);setActiveTab(tab);setNavigationVersion(n=>n+1);};
   const navItems: {
     id: TabId;
     labelKo: string;
@@ -404,10 +387,11 @@ export default function App() {
     { id: 'practice', labelKo: '실전 학습', labelEn: 'Practice', Icon: FileText },
     { id: 'mock', labelKo: '모의고사', labelEn: 'Mock Exam', Icon: ClipboardCheck },
     { id: 'prescription', labelKo: '약점 처방', labelEn: 'Clinic', Icon: BookOpen },
+    ...(isToefl ? [{id:'templates' as const,labelKo:'내 템플릿',labelEn:'My templates',Icon:FileText}] : []),
   ];
 
   return (
-    <div className="min-h-screen bg-[#F7F6F3] text-stone-900 transition-colors">
+    <div className={`min-h-screen bg-[#F7F6F3] text-stone-900 transition-colors ${toeflFocus ? "bandon-active-exam" : ""}`}>
       {/* Minimalist Luxury Top Header */}
       <header className="sticky top-0 z-30 border-b border-stone-200/80 bg-white/90 backdrop-blur-md">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
@@ -430,14 +414,14 @@ export default function App() {
             </button>
 
             {examSelected && !runningDiagnostic && !focusMode && (
-              <nav className="flex items-center gap-1 rounded-lg bg-stone-100/90 p-1">
+              <nav className={`${isToefl ? "hidden md:flex" : "flex"} items-center gap-1 rounded-lg bg-stone-100/90 p-1`}>
                 {navItems.map(({ id, labelKo, labelEn, Icon }) => {
                   const active = activeTab === id;
                   return (
                     <button
                       key={id}
                       type="button"
-                      onClick={() => setActiveTab(id)}
+                      onClick={() => navigateTo(id)}
                       className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
                         active
                           ? 'bg-white text-[#1B365D] shadow-sm'
@@ -480,6 +464,8 @@ export default function App() {
                 value={policy.exam}
                 onChange={(e) => {
                   setPolicy((prev) => ({ ...prev, exam: e.target.value as ExamTrack }));
+                  setActiveTab('board');
+                  setUseLegacyClinic(false);
                   setFocusSections([]);
                   setRunningDiagnostic(false);
                 }}
@@ -492,7 +478,7 @@ export default function App() {
             )}
 
             {/* Clean AI Engine Pill (Crisp Active State — Deep AI = 120B Reasoning!) */}
-            {(() => {
+            {!isToefl && (() => {
               void aiPrefsTick;
               const prefs = getAiRuntimePrefs();
               const customLabel = prefs.localCli
@@ -506,7 +492,7 @@ export default function App() {
                     className={`mx-1.5 h-1.5 w-1.5 rounded-full ${
                       localLlmStatus?.online || customLabel ? 'bg-emerald-500' : 'bg-amber-400'
                     }`}
-                    title={localLlmStatus?.online ? 'AI Ready' : 'AI Ready'}
+                    title={localLlmStatus?.online ? 'AI ready' : 'Provider not confirmed'}
                   />
                   <button
                     type="button"
@@ -536,7 +522,7 @@ export default function App() {
                         ? 'bg-[#1B365D] text-white shadow-sm'
                         : 'text-stone-700 hover:bg-white'
                     }`}
-                    title={lang === 'ko' ? '심층 추론 (120B 모델 — 클릭해 즉시 전환)' : 'Deep AI (120B reasoning)'}
+                    title={lang === 'ko' ? '심층 추론 요청 (사용 모델은 제공 환경에 따라 달라집니다)' : 'Request deep AI (provider-dependent)'}
                   >
                     {lang === 'ko' ? '심층 AI' : 'Deep'}
                   </button>
@@ -564,18 +550,15 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
+                  if(isToefl){navigateTo('plans');return;}
                   setAuthModalTab('plans');
                   setAuthModalOpen(true);
                 }}
-                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition ${
-                  planTier === 'pro'
-                    ? 'border-amber-400 bg-amber-50 text-amber-950'
-                    : 'border-stone-200 bg-white text-stone-700 hover:border-[#1B365D] hover:text-[#1B365D]'
-                }`}
-                title={lang === 'ko' ? '무료 Free / 유료 Pro 플랜 비교 및 전환' : 'Compare Free & Pro plans'}
+                className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white text-stone-700 hover:border-[#1B365D] hover:text-[#1B365D] px-2.5 py-1.5 text-[11px] font-bold"
+                title={lang === 'ko' ? 'Free 및 Pro 요금제 비교' : 'Compare Free & Pro plans'}
               >
-                <Crown className={`h-3.5 w-3.5 ${planTier === 'pro' ? 'text-amber-600' : 'text-stone-400'}`} />
-                {planTier === 'pro' ? 'PRO' : 'FREE'}
+                <Crown className="h-3.5 w-3.5 text-stone-400"/>
+                {lang==='ko'?'요금제':'Plans'}
               </button>
             )}
 
@@ -594,7 +577,7 @@ export default function App() {
                 title={lang === 'ko' ? '계정 동기화 · 백업' : 'Account & Backup'}
               >
                 <UserIcon className="h-3.5 w-3.5" />
-                {cloudUser ? cloudUser.email?.split('@')[0] : lang === 'ko' ? '계정' : 'Account'}
+                {cloudUser ? cloudUser.email?.split('@')[0] : lang === 'ko' ? '로그인 / 계정' : 'Sign in / Account'}
               </button>
             )}
 
@@ -724,7 +707,7 @@ export default function App() {
       </header>
 
       {/* Graceful Cold-Start / Free Server Waking Notice */}
-      {serverWaking && (
+      {serverWaking && !isToefl && (
         <div className="border-b border-amber-300 bg-amber-50 px-4 py-2 text-center text-xs text-amber-950">
           {lang === 'ko'
             ? '무료 AI 서버를 깨우는 중입니다 (최초 접속 시 약 20~40초 소요). 기다리는 동안 오프라인 문제 풀이·어휘 FSRS·규칙 코칭은 즉시 이용하실 수 있습니다.'
@@ -768,26 +751,24 @@ export default function App() {
                 setActiveTab('board');
               }}
             />
+          ) : isToefl && !(activeTab==='prescription'&&useLegacyClinic) ? (
+            <ToeflStudio tab={activeTab} navigationVersion={navigationVersion} lang={lang} attempts={attempts} templates={personalTemplates}
+              initialSection={practiceTargetSection as Track|undefined} onTab={navigateTo}
+              onRecord={appendAttempts} onTemplate={t=>setPersonalTemplates(prev=>[t,...prev.filter(existing=>existing.id!==t.id)])}
+              onDeleteTemplate={handleDeleteTemplate} onFocus={setToeflFocus}
+              onAccount={openAccount} isSignedIn={Boolean(cloudUser)}
+              onTools={()=>{setAuthModalTab('ai_engine');setAuthModalOpen(true)}}
+              onExamChange={()=>setExamSelected(false)} onLegacyClinic={()=>setUseLegacyClinic(true)}/>
           ) : activeTab === 'board' ? (
-            <DashboardView
-              lang={lang}
-              exam={policy.exam}
-              policy={policy}
-              focusSections={focusSections}
-              attempts={attempts}
-              selectedModel={selectedModel}
-              onUpdatePolicy={(patch) => setPolicy((prev) => ({ ...prev, ...patch }))}
-              onUpdateFocusSections={setFocusSections}
-              onStartDiagnostic={() => setRunningDiagnostic(true)}
-              onStartMicroSprint={() => setSprintOpen(true)}
-              onChangeExamScreen={() => setExamSelected(false)}
-              onJumpPractice={(sec) => {
-                setPracticeTargetSection(sec);
-                setActiveTab('practice');
-              }}
-              onJumpMock={() => setActiveTab('mock')}
-              onJumpPrescription={() => setActiveTab('prescription')}
-            />
+            <section className="space-y-4">
+              <ExamCriteriaGuide lang={lang} exam={policy.exam==='gre'?'gre':'ielts'} attempts={attempts}
+                onPracticeSection={sec=>{setPracticeTargetSection(sec);setActiveTab('practice');}}/>
+              <div className="flex flex-wrap gap-2">
+                <button className="rounded-lg border bg-white px-4 py-2 text-sm" onClick={()=>setRunningDiagnostic(true)}>{lang==='ko'?'진단 연습 시작':'Start diagnostic practice'}</button>
+                <button className="rounded-lg border bg-white px-4 py-2 text-sm" onClick={()=>setActiveTab('mock')}>{lang==='ko'?'모의고사 목록':'Mock exams'}</button>
+                <button className="rounded-lg border bg-white px-4 py-2 text-sm" onClick={()=>setActiveTab('prescription')}>{lang==='ko'?'약점 처방 · 단어장':'Clinic and vocabulary'}</button>
+              </div>
+            </section>
           ) : activeTab === 'practice' ? (
             <ExamSectionPracticeView
               lang={lang}
@@ -850,24 +831,22 @@ export default function App() {
       <footer className="mt-8 border-t border-stone-200 bg-white py-3.5 pb-20 md:pb-3.5">
         <div className="mx-auto max-w-7xl space-y-1 px-4 text-center text-[11px] text-stone-500">
           <div className="font-semibold text-stone-700">
-            {lang === 'ko'
-              ? `BandOn · ${planTier === 'pro' ? 'Pro 플랜 활성' : 'Free 플랜'} · TOEFL 2026 · IELTS · GRE`
-              : `BandOn · ${planTier === 'pro' ? 'Pro Plan' : 'Free Plan'} · TOEFL 2026 · IELTS · GRE`}
+            BandOn · TOEFL 2026 · IELTS · GRE
           </div>
-          <div>{pick(lang, UI_COPY.disclaimer)}</div>
+          <div>{lang==='ko'?'BandOn 연습은 ETS 공식 점수가 아닙니다. AI에 답안을 보내기 전에 처리 방식을 안내합니다.':'BandOn practice is not an ETS score. AI processing is disclosed before sending your answer.'}</div>
         </div>
       </footer>
 
       {/* Mobile-First Bottom Navigation Bar (1-Thumb Study Navigation) */}
       {examSelected && !runningDiagnostic && !focusMode && (
-        <nav className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-4 border-t border-stone-300 bg-white/95 backdrop-blur md:hidden">
+        <nav style={{gridTemplateColumns:`repeat(${navItems.length},minmax(0,1fr))`}} className="fixed inset-x-0 bottom-0 z-40 grid border-t border-stone-300 bg-white/95 backdrop-blur md:hidden">
           {navItems.map(({ id, labelKo, labelEn, Icon }) => {
             const active = activeTab === id;
             return (
               <button
                 key={id}
                 type="button"
-                onClick={() => setActiveTab(id)}
+                onClick={() => navigateTo(id)}
                 className={`flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-bold ${
                   active ? 'text-[#1B365D]' : 'text-stone-500'
                 }`}
@@ -885,16 +864,17 @@ export default function App() {
         lang={lang}
         open={authModalOpen}
         initialTab={authModalTab}
-        planTier={planTier}
-        onChangePlanTier={(next) => {
-          setPlanTier(next);
-          savePlanTier(next);
-        }}
         onClose={() => setAuthModalOpen(false)}
         user={cloudUser}
         syncStatus={syncStatus}
         localLlmStatus={localLlmStatus}
         onSyncNow={() => void syncNowToCloud(cloudUser)}
+        onWithdrawBenchmark={cloudUser ? async()=>{
+          try{
+            const ok=await withdrawToeflBenchmark(cloudUser.id);
+            setSyncStatus(ok ? (lang==='ko'?'비교 통계 참여를 철회했습니다.':'Comparison contribution withdrawn.') : (lang==='ko'?'비교 통계 서비스를 사용할 수 없습니다.':'Benchmark service unavailable.'));
+          }catch{setSyncStatus(lang==='ko'?'철회 요청을 처리하지 못했습니다.':'Withdrawal failed.')}
+        }:undefined}
         onExportBackup={handleExportLocalBackup}
         onImportBackup={handleImportLocalBackup}
         onUserChanged={(u) => setCloudUser(u)}

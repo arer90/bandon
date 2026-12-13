@@ -209,8 +209,8 @@ export const ExamOnboardingView: React.FC<ExamOnboardingViewProps> = ({
         >
           {isAllSelected
             ? lang === 'ko'
-              ? '15분 실력 진단 시작 (12분 하드 4영역 + 무제한 기초 · 5종 랜덤)'
-              : 'Start 15-Min Diagnostic (12m Hard + Untimed Foundation · 5 Random Forms)'
+              ? (chosen === 'toefl2026' ? 'TOEFL 유형 연습 시작' : '15분 실력 진단 시작 (12분 하드 4영역 + 무제한 기초 · 5종 랜덤)')
+              : (chosen === 'toefl2026' ? 'Start TOEFL practice' : 'Start 15-Min Diagnostic (12m Hard + Untimed Foundation · 5 Random Forms)')
             : lang === 'ko'
               ? `선택 영역(${focusSections.map((s) => s.toUpperCase()).join('·')}) 집중 진단 시작`
               : `Start Focused Diagnostic (${focusSections.join(', ')})`}
