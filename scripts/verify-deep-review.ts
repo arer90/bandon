@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
-import { app } from '../server/index';
+process.env.BANDON_NO_LISTEN = '1';
+const { app } = await import('../server/index');
 const srv=app.listen(0,'127.0.0.1');
 await new Promise<void>(resolve=>srv.once('listening',resolve));
 const api='http://127.0.0.1:'+(srv.address() as AddressInfo).port+'/api/v1/toefl/deep-review';

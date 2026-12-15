@@ -48,3 +48,14 @@
 .tr-footnote{margin:.1rem 0;color:var(--tr-soft);font-size:.78rem}
 @media(max-width:820px){.tr-detail-grid{grid-template-columns:1fr}.tr-guide{padding:.95rem 1rem}.tr-detail-grid .tr-guide:has(+.tr-result-list){order:2}}
 @media(max-width:420px){.tr-matrix-row,.tr-matrix-head{gap:.48rem;padding:.65rem .55rem}.tr-state{font-size:.68rem}.tr-criterion{padding:.65rem}.tr-view-select{width:100%;justify-content:flex-end}}
+html.dark .tr-section{--tr-border:#334155;--tr-ink:#f1f5f9;--tr-soft:#cbd5e1;--tr-plus:#6ee7b7;--tr-minus:#fca5a5}
+html.dark .tr-guide{background:linear-gradient(165deg,#142b33 0%,#0f172a 85%);border-color:#334155}
+html.dark .tr-guide-kicker,html.dark .tr-source,html.dark .tr-anchors summary,html.dark .tr-anchors dt,html.dark .tr-action,html.dark .tr-criterion-help{color:#5eead4!important}
+html.dark .tr-matrix-card,html.dark .tr-criterion,html.dark .tr-tabs button,html.dark .tr-view-select select{background:#131c2e;border-color:#334155;color:#f1f5f9}
+html.dark .tr-matrix-head{background:#0f172a;color:#cbd5e1}
+html.dark .tr-tabs button[aria-pressed=true]{background:#0f766e;border-color:#14b8a6;color:#fff}
+html.dark .tr-plus{background:#123328;color:#6ee7b7}
+html.dark .tr-minus{background:#3b1d17;color:#fca5a5}
+html.dark .tr-pending{background:#1e293b;color:#cbd5e1}
+html.dark .tr-definition,html.dark .tr-example,html.dark .tr-evidence blockquote{color:#cbd5e1!important}
+html.dark .tr-improved{color:#6ee7b7}

@@ -545,6 +545,30 @@ export default function App() {
               );
             })()}
 
+            {/* Compact External AI / MCP Connect Button in TOEFL Mode */}
+            {isToefl && examSelected && !focusMode && (
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthModalTab('ai_engine');
+                  setAuthModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#1B365D] hover:border-[#1B365D]"
+                title={lang === 'ko' ? 'ChatGPT · Claude · Gemini · DeepSeek · MCP 연동' : 'Connect External AI / MCP'}
+              >
+                {(() => {
+                  void aiPrefsTick;
+                  const prefs = getAiRuntimePrefs();
+                  const customLabel = prefs.localCli
+                    ? prefs.localCli.toUpperCase()
+                    : prefs.byokProvider && prefs.byokApiKey
+                      ? prefs.byokProvider.toUpperCase()
+                      : null;
+                  return customLabel ? `✓ ${customLabel}` : lang === 'ko' ? '+ 외부 AI' : '+ Connect AI';
+                })()}
+              </button>
+            )}
+
             {/* Free / Pro Plan Pill */}
             {examSelected && !focusMode && (
               <button
@@ -758,16 +782,31 @@ export default function App() {
               onDeleteTemplate={handleDeleteTemplate} onFocus={setToeflFocus}
               onAccount={openAccount} isSignedIn={Boolean(cloudUser)}
               onTools={()=>{setAuthModalTab('ai_engine');setAuthModalOpen(true)}}
-              onExamChange={()=>setExamSelected(false)} onLegacyClinic={()=>setUseLegacyClinic(true)}/>
+              onExamChange={()=>setExamSelected(false)} onLegacyClinic={()=>setUseLegacyClinic(true)}
+              onLogGrammarMistake={handleLogGrammarMistake}/>
           ) : activeTab === 'board' ? (
-            <section className="space-y-4">
+            <section className="space-y-6">
               <ExamCriteriaGuide lang={lang} exam={policy.exam==='gre'?'gre':'ielts'} attempts={attempts}
                 onPracticeSection={sec=>{setPracticeTargetSection(sec);setActiveTab('practice');}}/>
-              <div className="flex flex-wrap gap-2">
-                <button className="rounded-lg border bg-white px-4 py-2 text-sm" onClick={()=>setRunningDiagnostic(true)}>{lang==='ko'?'진단 연습 시작':'Start diagnostic practice'}</button>
-                <button className="rounded-lg border bg-white px-4 py-2 text-sm" onClick={()=>setActiveTab('mock')}>{lang==='ko'?'모의고사 목록':'Mock exams'}</button>
-                <button className="rounded-lg border bg-white px-4 py-2 text-sm" onClick={()=>setActiveTab('prescription')}>{lang==='ko'?'약점 처방 · 단어장':'Clinic and vocabulary'}</button>
-              </div>
+              <DashboardView
+                lang={lang}
+                exam={policy.exam}
+                policy={policy}
+                focusSections={focusSections}
+                attempts={attempts}
+                selectedModel={selectedModel}
+                onUpdatePolicy={(patch) => setPolicy((prev) => ({ ...prev, ...patch }))}
+                onUpdateFocusSections={setFocusSections}
+                onStartDiagnostic={() => setRunningDiagnostic(true)}
+                onStartMicroSprint={() => setSprintOpen(true)}
+                onChangeExamScreen={() => setExamSelected(false)}
+                onJumpPractice={(sec) => {
+                  setPracticeTargetSection(sec);
+                  setActiveTab('practice');
+                }}
+                onJumpMock={() => setActiveTab('mock')}
+                onJumpPrescription={() => setActiveTab('prescription')}
+              />
             </section>
           ) : activeTab === 'practice' ? (
             <ExamSectionPracticeView

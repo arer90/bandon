@@ -23,3 +23,7 @@
 .tb-se-check input{margin:.13rem 0 0;flex:0 0 auto;accent-color:#12665b}
 .tb-se-confirm{align-items:center;flex-wrap:wrap}
 @media(max-width:430px){.tb-se-metrics{grid-template-columns:1fr}.tb-se-metrics>div{grid-template-columns:auto minmax(0,1fr) auto}.tb-se-metrics strong{grid-column:auto}}
+html.dark .tb-se{color:#f1f5f9}
+html.dark .tb-se-icon{background:#163638;color:#5eead4}
+html.dark .tb-se-recording,html.dark .tb-se-cloud{background:#0f172a;border-color:#334155}
+html.dark .tb-se-metrics>div,html.dark .tb-se-candidate{background:#131c2e;border-color:#334155;color:#f1f5f9}

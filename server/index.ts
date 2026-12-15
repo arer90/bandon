@@ -454,6 +454,11 @@ app.post('/api/v1/speaking/transcribe', async (req, res) => {
   const mimeType = String(req.body?.mimeType ?? 'audio/webm').split(';')[0].trim() || 'audio/webm';
   const overrides = extractRequestAiOverrides(req);
 
+  if (req.body?.consent === false) {
+    res.status(400).json({ ok: false, error: 'Affirmative consent is required before uploading speech audio.' });
+    return;
+  }
+
   if (!audioBase64 || audioBase64.length < 100) {
     res.status(400).json({ ok: false, error: 'Recorded audio payload is required.' });
     return;

@@ -56,3 +56,14 @@
 .bdp-compact .bdp-card p{font-size:.74rem}
 @media(max-width:720px){.bdp-intro{align-items:flex-start;flex-direction:column;gap:.65rem}.bdp-utilities{grid-template-columns:1fr}}
 @media(max-width:480px){.bdp-cards{grid-template-columns:1fr}.bdp-comparison :is(th,td){padding:.5rem .3rem;font-size:.69rem}}
+html.dark .bdp{--bdp-ink:#f1f5f9;--bdp-muted:#cbd5e1;--bdp-edge:#334155;--bdp-accent:#5eead4}
+html.dark .bdp-card,html.dark .bdp-comparison{background:#131c2e;border-color:#334155;color:#f1f5f9}
+html.dark .bdp-pill{background:#163638;color:#5eead4}
+html.dark .bdp-pass-header .bdp-pill{background:#3a2a12;color:#fcd34d}
+html.dark .bdp-button{background:#163638;border-color:#2dd4bf55;color:#e2e8f0}
+html.dark .bdp-button.secondary{background:#0f172a;border-color:#475569;color:#e2e8f0}
+html.dark .bdp-comparison thead th,html.dark .bdp-difference,html.dark .bdp-pass-option:nth-child(odd),html.dark .bdp-note{background:#0f172a;color:#e2e8f0}
+html.dark .bdp-comparison :is(th,td),html.dark .bdp-pass-option+.bdp-pass-option,html.dark .bdp-calendar li{border-color:#334155;color:#cbd5e1}
+html.dark .bdp-difference td:last-child,html.dark .bdp-pass-price,html.dark .bdp-tool h2,html.dark .bdp-calendar li span,html.dark .bdp-calendar li strong{color:#5eead4}
+html.dark .bdp-fields label{color:#cbd5e1}
+html.dark .bdp-fields :is(select,input){background:#0b1120;border-color:#475569;color:#f8fafc}

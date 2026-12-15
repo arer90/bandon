@@ -10,6 +10,7 @@ import { ToeflSpeechEvidence } from './ToeflSpeechEvidence';
 import { languageCorrections, buildPersonalFrame, parseLearningPreferences, checkTransfer, pickTransferPrompt, learningSignals, vocabularyForTask } from '../engines/toeflPersonal';
 import { reviewAttempt } from '../engines/toeflReview';
 import { getBandOnAiRequestHeaders } from '../engines/aiRuntimePrefs';
+import { classifyGrammarCategory, type GrammarMistakeEntry } from '../engines/grammarMistakeLog';
 import type { PersonalTemplateItem } from '../engines/personalCoachTools';
 import type { AttemptRecord } from '../data/examBank';
 import { addToeflBenchmark,readToeflCohort,type ToeflCohort } from '../engines/supabaseSync';
@@ -24,6 +25,7 @@ type Props={
  onTab:(x:StudioTab)=>void; onRecord:(r:AttemptRecord[])=>void; onTemplate:(t:PersonalTemplateItem)=>void;
  onDeleteTemplate:(id:string)=>void; onFocus:(x:boolean)=>void; onAccount:()=>void; onTools:()=>void;
  onExamChange:()=>void; isSignedIn:boolean; onLegacyClinic:()=>void;
+ onLogGrammarMistake?:(entry:GrammarMistakeEntry)=>void;
 };
 const uniqueId=()=>globalThis.crypto?.randomUUID?.()??String(Date.now()+Math.random());
 const icons={reading:BookOpen,listening:Headphones,writing:PenLine,speaking:Mic};
@@ -112,7 +114,7 @@ export function ToeflStudio(props:Props){
  if(session)return <TestRoom key={session.id} session={session} finish={finish} lang={lang}
     cancel={()=>setSession(null)} coachTemplate={myTemplates[0]}/>;
  if(report)return <TestReport report={report} lang={lang} history={attempts}
-    back={()=>setReport(null)} save={saveFrame} openTemplates={()=>onTab('templates')} signedIn={props.isSignedIn} onRecord={onRecord}/>;
+    back={()=>setReport(null)} save={saveFrame} openTemplates={()=>onTab('templates')} signedIn={props.isSignedIn} onRecord={onRecord} onTools={props.onTools} onLogGrammarMistake={props.onLogGrammarMistake}/>;
  return <div className="tb">
  {tab==='board'&&<>
    <section className="tb-overview">
@@ -516,8 +518,8 @@ function LocalRecorder({lang,seconds,onClip,onBusy}:{lang:Lang;seconds:number;on
 
 type DeepFinding={id:string;status:'plus'|'minus';quote:string;criterion:string;analysis:string;revision:string;nextStep:string};
 type Deep = {findings:DeepFinding[];model:string};
-function TestReport({report,back,lang,save,openTemplates,history,signedIn,onRecord}:{report:Report;back:()=>void;lang:Lang;
- save:(i:Item,f?:Correction,forceText?:string,sourceResponse?:string)=>void;openTemplates:()=>void;history:AttemptRecord[];signedIn:boolean;onRecord:(r:AttemptRecord[])=>void}){
+function TestReport({report,back,lang,save,openTemplates,history,signedIn,onRecord,onTools,onLogGrammarMistake}:{report:Report;back:()=>void;lang:Lang;
+ save:(i:Item,f?:Correction,forceText?:string,sourceResponse?:string)=>void;openTemplates:()=>void;history:AttemptRecord[];signedIn:boolean;onRecord:(r:AttemptRecord[])=>void;onTools:()=>void;onLogGrammarMistake?:(entry:GrammarMistakeEntry)=>void}){
  const T=(ko:string,en:string)=>lang==='ko'?ko:en;
  const {session,records,recordings}=report;
  const [transcriptById,setTranscriptById]=useState<Record<string,AttemptRecord>>({});
@@ -573,6 +575,20 @@ function TestReport({report,back,lang,save,openTemplates,history,signedIn,onReco
    const findings=Array.isArray(data.findings)?data.findings.filter(f=>f.quote&&a.userAnswer.includes(f.quote)&&f.analysis):[];
    if(!findings.length)throw Error('missing evidence');
    setDeep(old=>({...old,[a.id]:{...data,findings}}));
+   if(onLogGrammarMistake){
+     findings.filter(f=>f.status==='minus'&&f.revision).forEach((f,fi)=>{
+       onLogGrammarMistake({
+         id:`toefl_deep_${Date.now()}_${fi}`,
+         exam:'toefl2026',
+         skill:item.track==='speaking'?'speaking':'writing',
+         category:classifyGrammarCategory(`${f.criterion} ${f.analysis} ${f.quote} ${f.revision}`),
+         original:f.quote,
+         corrected:f.revision,
+         reason:`${f.criterion}: ${f.analysis}`,
+         createdAt:new Date().toLocaleTimeString('en-GB',{hour12:false}),
+       });
+     });
+   }
   }catch{setError(T('심층 AI가 지금 응답하지 않았거나 답안에서 근거를 확인할 수 없습니다. 아래 기본 교정은 그대로 볼 수 있어요.','Deep AI was unavailable or could not substantiate its feedback. Basic corrections are still available.'))}
   finally{setBusy(false)}
  }
@@ -627,7 +643,10 @@ function TestReport({report,back,lang,save,openTemplates,history,signedIn,onReco
     <span className="tb-icon"><Sparkles size={19}/></span><div><h2>{T('심층 AI 코칭','Deep AI coaching')}</h2>
      <p>{T('과제 요구를 충족한 부분과 부족한 부분을 답안 인용으로 확인합니다. 버튼을 누르면 문항 ID와 텍스트 답안을 BandOn 서버에 보내며, 설정된 외부 AI로 처리될 수 있습니다. 녹음은 보내지 않습니다.','This checks task fulfillment against a quote from your answer. The button sends the question ID and your text to BandOn, possibly through its configured AI provider. No recording is sent.')}</p>
      {offline&&<p>{T('오프라인 작업본입니다. 심층 AI는 BandOn 서버 실행본에서 사용할 수 있어요.','Offline preview: run the BandOn server for deep AI.')}</p>}
-     <button className="tb-primary" disabled={busy||offline} onClick={()=>void runDeep()}><Sparkles size={16}/>{busy?T('답안 분석 중','Analyzing'):T('텍스트 전송에 동의하고 분석','Send text and analyze')}</button>
+     <div className="tb-actions">
+      <button className="tb-primary" disabled={busy||offline} onClick={()=>void runDeep()}><Sparkles size={16}/>{busy?T('답안 분석 중','Analyzing'):T('텍스트 전송에 동의하고 분석','Send text and analyze')}</button>
+      <button type="button" className="tb-outline" onClick={onTools}>{T('외부 AI · MCP 연결','Connect AI / MCP')}</button>
+     </div>
      {error&&<p role="alert">{error}</p>}
      {deepOut&&<div className="tr-result-list"><small>{T('AI 참고 의견 · 근거가 확인된 항목만 표시','AI suggestions; only evidence-backed observations shown')} · {deepOut.model}</small>
       {deepOut.findings.map(f=><article className={'tr-criterion tr-border-'+f.status} key={f.id+f.status}>
