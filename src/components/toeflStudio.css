@@ -112,3 +112,27 @@ html.dark .tb-review-focus{background:#122d29;border-color:#265b50}
 html.dark .tb-gap-text label{color:#cbd5e1}
 html.dark .tb-gap-text input{background:#1e293b;color:#f8fafc;border-bottom-color:#2dd4bf}
 html.dark .tb-card textarea,html.dark .tb-field :is(textarea,select,input),html.dark .tb textarea{background:#0b1120;color:#f8fafc;border-color:#475569}
+.tb-builder{align-items:start}
+.tb-builder .tb-card{display:grid;gap:.7rem}
+.tb-builder .tb-field,.tb-builder .tb-actions,.tb-builder p{margin:0}
+.tb-builder :is(select,.tb-field,textarea){min-width:0;max-width:100%}
+.tb-builder textarea{resize:vertical}
+.tb-builder summary{cursor:pointer;color:var(--tb-accent)}
+.tb-source{padding:.75rem;border-left:3px solid var(--tb-accent);background:var(--tb-wash);max-height:8rem;overflow:auto;overflow-wrap:anywhere}
+#saved-frames{scroll-margin-top:6rem}
+.uc{display:grid;gap:1rem;border-top:3px solid var(--tb-accent);overflow-wrap:anywhere}
+.uc h2{display:flex;align-items:center;gap:.5rem}
+.uc-grid{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:1.35rem}
+.uc ol{padding:0;margin:.7rem 0 1rem}
+.uc li{display:flex;align-items:baseline;gap:.9rem;padding:.55rem 0;border-top:1px solid var(--tb-edge);font-size:1rem;line-height:1.5}
+.uc li b{flex:0 0 4em;font-size:.8rem;color:var(--tb-soft)}
+.uc li em{font-style:normal;color:var(--tb-accent);font-weight:650}
+.uc-proof{padding:1rem;border-radius:12px;background:var(--tb-wash)}
+.uc-proof small{display:block}
+.uc .uc-note,.uc-train small{font-size:.79rem;color:var(--tb-soft)}
+.uc .uc-variant{margin-bottom:0;font-weight:550}
+.uc summary{cursor:pointer;margin-top:.6rem}
+.uc-train{display:flex;flex-wrap:wrap;align-items:center;gap:.65rem;border-top:1px solid var(--tb-edge);padding-top:.85rem}
+.uc-train select{color:var(--tb-ink);background:var(--tb-card);border:1px solid var(--tb-edge);border-radius:8px;padding:.55rem;max-width:100%}
+.uc-fit{margin-top:.75rem}
+@media(max-width:800px){.uc-grid{grid-template-columns:minmax(0,1fr)}.uc li b{flex-basis:3em}.uc li{gap:.5rem}.uc .tb-choice button{padding:.5rem;font-size:.82rem}}

@@ -31,7 +31,9 @@ import { getBandOnAiRequestHeaders } from '../engines/aiRuntimePrefs';
 import { useInitialData } from '../engines/flueSdk';
 import { buildScoreTrajectory, estimateIrtAbility } from '../engines/irtAdaptive';
 import { pick } from '../i18n/translations';
+import type { GrammarMistakeEntry } from '../engines/grammarMistakeLog';
 import { RoleBadge } from './RoleBadge';
+import { SkillTechTree } from './SkillTechTree';
 
 interface StudyCalendarItem {
   day: number;
@@ -54,6 +56,7 @@ interface DashboardViewProps {
   policy: PersonalizationPolicy;
   focusSections: ExamSection[];
   attempts: AttemptRecord[];
+  grammarMistakes?: GrammarMistakeEntry[];
   selectedModel: 'qwen3:8b' | 'gpt-oss:20b';
   onUpdatePolicy: (patch: Partial<PersonalizationPolicy>) => void;
   onUpdateFocusSections: (next: ExamSection[]) => void;
@@ -71,6 +74,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   policy,
   focusSections,
   attempts,
+  grammarMistakes = [],
   selectedModel,
   onUpdatePolicy,
   onUpdateFocusSections,
@@ -681,6 +685,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </section>
         );
       })()}
+
+      {/* 1.5 COMPUTER-STYLE PASS / DELAY SKILL TECH-TREE */}
+      <SkillTechTree
+        lang={lang}
+        exam={exam}
+        attempts={attempts}
+        grammarMistakes={grammarMistakes}
+        onSelectNode={(node) => {
+          if (node.section === 'grammar') {
+            onJumpPrescription();
+            return;
+          }
+          onJumpPractice(node.section);
+        }}
+      />
 
       {/* 2. OFFICIAL PART-BY-PART RUBRIC EVALUATION MATRIX (Not a raw miss dump!) */}
       <section className="rounded-md border border-stone-300 bg-white p-6 shadow-sm">

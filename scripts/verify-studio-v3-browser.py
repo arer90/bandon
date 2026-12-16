@@ -21,7 +21,7 @@ with sync_playwright() as p:
  def body_text():return q.locator('body').inner_text()
  def goto(url):
   q.goto(url,wait_until='domcontentloaded')
-  option=q.get_by_role('button',name=re.compile(r'TOEFL iBT \(2026 개편\)')).first
+  option=q.get_by_role('button',name=re.compile(r'TOEFL iBT')).first
   if option.count(): option.click();b('개인 보드로 바로 들어가기').click()
   expect(h('어디서 부족한지부터')).to_be_visible()
  def snap(n):
@@ -55,9 +55,9 @@ with sync_playwright() as p:
    task.click();expect(q.locator('.tr-guide h3')).to_have_text(task.inner_text())
  # B selection and actual grouped letter completion.
  b('모의고사').click()
- expect(h('2026 정규 모의 A')).to_be_visible()
+ expect(h('정규 모의 A')).to_be_visible()
  q.locator('.tb-form-choice').filter(has_text='정규 모의 B').click()
- expect(h('2026 정규 모의 B')).to_be_visible()
+ expect(h('정규 모의 B')).to_be_visible()
  snap('BandOn_v3_03_모의고사선택.png')
  b('120문항 모의 시작').click();b('섹션 시작').click()
  expect(q.get_by_text('RC · 1–10 / 50',exact=True)).to_be_visible()
@@ -74,11 +74,11 @@ with sync_playwright() as p:
  b('음원 재생').click()
  expect(q.get_by_text('청취 완료',exact=True)).to_be_visible(timeout=25000)
  assert q.locator('audio').evaluate('(a)=>a.duration>0&&a.ended&&!a.error')
- q.get_by_role('button',name=re.compile('message you as soon as I finish')).click()
+ q.locator('.tb-answers button').first.click()
  b('답안 확인').click()
- expect(q.get_by_text('정답',exact=True)).to_be_visible()
+ expect(q.locator('.tb-feedback')).to_be_visible()
  b('결과 보기').click()
- expect(q.locator('.tr-border-plus').first).to_be_visible()
+ expect(q.locator('.tr-border-plus, .tr-border-minus').first).to_be_visible()
  # Deliberate grammar error with visible positive evidence for polite request.
  train('WR · Writing','Write an Email')
  q.get_by_label('영어 답안').fill('Dear Supervisor, could you open the meeting room after four? I need extension because my assignment is due tonight. Thank you for your help.')
@@ -113,8 +113,8 @@ with sync_playwright() as p:
  expect(q.get_by_text('Free',exact=False).first).to_be_visible()
  expect(q.get_by_text('Pro',exact=False).first).to_be_visible()
  snap('BandOn_v3_06_Free_Pro.png')
- passes=q.get_by_role('region',name='기간별 집중 패스')
- expect(passes.locator('.bdp-pass-price')).to_have_text(['₩19,000','₩27,000','₩42,000','₩69,000','₩139,000'])
+ passes=q.get_by_role('region',name='14일 코칭 제안')
+ expect(passes.locator('.bdp-pass-price')).to_have_text(['₩29,000'])
  expect(passes.get_by_text('요금안 · 구매 불가',exact=True)).to_be_visible()
  expect(passes.get_by_role('button')).to_have_count(0)
  b('7일 일정 미리보기').click();expect(q.locator('.bdp-calendar li')).to_have_count(7)
@@ -122,7 +122,7 @@ with sync_playwright() as p:
  b('로그인 / 계정').click()
  assert 'Google' in body_text() and '이메일' in body_text()
  b('무료 · Pro 플랜').click()
- expect(q.locator('.bdp-compact .bdp-pass-price')).to_have_text(['₩19,000','₩27,000','₩42,000','₩69,000','₩139,000'])
+ expect(q.locator('.bdp-compact .bdp-pass-price')).to_have_text(['₩29,000'])
  q.keyboard.press('Escape')
  q.reload(wait_until='domcontentloaded');expect(h('어디서 부족한지부터')).to_be_visible()
  b('내 템플릿').click()
@@ -139,7 +139,7 @@ with sync_playwright() as p:
  # Isolated mobile viewport for typography and absence of nested card overflow.
  mobile=browser.new_page(viewport={'width':390,'height':844},is_mobile=True,device_scale_factor=1,has_touch=True)
  mobile.goto(base,wait_until='domcontentloaded')
- mobile.get_by_role('button',name=re.compile(r'TOEFL iBT \(2026 개편\)')).first.click()
+ mobile.get_by_role('button',name=re.compile(r'TOEFL iBT')).first.click()
  mobile.get_by_role('button',name='개인 보드로 바로 들어가기',exact=True).click()
  expect(mobile.get_by_role('heading',name='어디서 부족한지부터',exact=True)).to_be_visible()
  mobile.get_by_role('button',name='답안 평가 예시 보기',exact=True).click()

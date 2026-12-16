@@ -2,7 +2,7 @@
  * 2-Parameter Logistic Item Response Theory (2PL-IRT) Adaptive Ability Engine
  * Used by modern adaptive test-prep platforms (ETS CAT, Riiid Santa) to:
  *   1) Estimate latent learner ability theta in [-3, +3] via regularized Newton-Raphson MLE
- *   2) Convert theta cleanly to official TOEFL 2026 (1-6 / 0-120), IELTS (4-9), GRE (130-170)
+ *   2) Convert theta cleanly to official TOEFL (1-6 / 0-120), IELTS (4-9), GRE (130-170)
  *   3) Select maximum Fisher Information + weakness-boosted next items for 3-Min Micro-Sprints
  */
 import type { ExamTrack } from '../types/bandon';

@@ -180,7 +180,7 @@ export const WritingCoachView: React.FC<WritingCoachViewProps> = ({
           ['ielts_task2', 'IELTS Task 2 (Essay)'],
         ]
       : policy.exam === 'toefl2026'
-        ? [['toefl_disc', 'TOEFL 2026 Academic Discussion']]
+        ? [['toefl_disc', 'TOEFL Academic Discussion']]
         : [['gre_issue', 'GRE Analytical Writing (Issue)']];
 
   const switchPrompt = (mode: WritingPromptMode) => {
@@ -518,7 +518,7 @@ export const WritingCoachView: React.FC<WritingCoachViewProps> = ({
             {promptMode === 'toefl_disc' && (
               <div className="space-y-3">
                 <div className="text-[11px] font-bold uppercase tracking-widest text-stone-500">
-                  TOEFL iBT (2026) · Writing for an Academic Discussion (10 Minutes)
+                  TOEFL iBT · Writing for an Academic Discussion (10 Minutes)
                 </div>
                 <div className="rounded border border-stone-300 bg-white p-4 exam-serif text-sm leading-relaxed text-stone-800">
                   <div className="mb-1 font-sans text-xs font-bold text-[#1B365D]">

@@ -243,7 +243,7 @@ export const IeltsGreenRoofDiagramSvg: React.FC = () => (
 );
 
 /**
- * 3. TOEFL iBT (Jan 2026) Read in Daily Life — Authentic Campus Portal Notice Visual
+ * 3. TOEFL iBT Read in Daily Life — Authentic Campus Portal Notice Visual
  */
 export const ToeflDailyNoticeGraphic: React.FC = () => (
   <div className="overflow-hidden rounded border border-stone-300 bg-white shadow-sm">

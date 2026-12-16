@@ -87,6 +87,16 @@ export function reviewAttempt(item:Item,a:AttemptRecord):Finding[]{
    const lowercaseI=answer.match(/(?:^|\s)(i\s+(?:am|think|have|went|want|prefer|need)\b)/);
    if(lowercaseI)mark('mechanics','minus',bi('영어에서 주어 I는 대문자로 씁니다.','The English subject pronoun I takes a capital letter.'),lowercaseI[1],bi('소문자 i를 I로 고쳐 보세요.','Capitalize the subject pronoun.'),lowercaseI[1][0].toUpperCase()+lowercaseI[1].slice(1));
  }
+ const fit=a.toefl?.fit;
+ if(fit){
+   const status=fit.verdict==='relevant'?'plus':fit.verdict==='unclear'?'pending':'minus';
+   mark('task_fulfillment',status,bi(fit.reason,fit.reason),fit.quote,qualityTags.task_fulfillment);
+   if(fit.verdict==='off_topic'||fit.verdict==='unclear'){
+     for(const id of ['elaboration','organization'] as const)settled.delete(id);
+   }
+ }else if(answer&&[TASK.interview,TASK.discussion,TASK.email].includes(item.task)){
+   mark('task_fulfillment','pending',bi('문장 형식만으로 주제 적합성을 판단하지 않아요. 질문 적합성을 확인하세요.','A sentence pattern cannot establish relevance. Check the response against the task.'));
+ }
  return rubric.criteria.map(c=>settled.get(c.id)??{
   criterion:c.id,status:'pending',
   note:!answer?bi('이 항목을 판단할 답안 근거가 아직 없어요.','No answer evidence is available yet.'):

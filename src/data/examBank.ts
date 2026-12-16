@@ -19,6 +19,8 @@ export interface AttemptRecord {
     sessionId?: string;
     form?:'a'|'b';
     transcriptConfirmed?:boolean;
+    fit?:import('../engines/universalCoach').Fit;
+    generated?:import('./toefl2026').Item;
   };
   id: string;
   timestamp: string;
@@ -104,7 +106,7 @@ export const EXAM_SECTIONS: Record<
 };
 
 export const EXAM_TASKS: ExamTaskMeta[] = [
-  // TOEFL 2026 Tasks
+  // TOEFL Tasks
   {
     id: 'toefl_rc_academic',
     exam: 'toefl2026',
@@ -119,7 +121,7 @@ export const EXAM_TASKS: ExamTaskMeta[] = [
     exam: 'toefl2026',
     section: 'reading',
     title: { ko: 'Task 2 · Complete the Words (어근·철자 3문항)', en: 'Task 2 · Complete the Words (3Q)' },
-    subtitle: { ko: '2026 신유형 단답 고속 훈련 (문항당 36초)', en: '2026 rapid spelling & suffix completion' },
+    subtitle: { ko: '신유형 단답 고속 훈련 (문항당 36초)', en: 'Rapid spelling & suffix completion' },
     targetMinutes: 2,
     kind: 'questions',
   },
@@ -155,7 +157,7 @@ export const EXAM_TASKS: ExamTaskMeta[] = [
     exam: 'toefl2026',
     section: 'writing',
     title: { ko: 'Task 1 · Build a Sentence (어순 배열 2문항)', en: 'Task 1 · Build a Sentence (2Q)' },
-    subtitle: { ko: 'TOEFL 2026 신규 어순 퍼즐 (0ms 규칙 채점)', en: 'Sentence-ordering drills (instant deterministic scoring)' },
+    subtitle: { ko: 'TOEFL 신규 어순 퍼즐 (0ms 규칙 채점)', en: 'Sentence-ordering drills (instant deterministic scoring)' },
     targetMinutes: 2,
     kind: 'questions',
   },
@@ -347,7 +349,7 @@ export const PASS_PLANS: PassPlan[] = [
       en: 'Carry over vocabulary & weakness history directly from English test to GRE',
     },
     features: [
-      { ko: 'TOEFL 2026 + IELTS + GRE 3개 시험 전체 해금', en: 'Full access to TOEFL 2026, IELTS, and GRE' },
+      { ko: 'TOEFL + IELTS + GRE 3개 시험 전체 해금', en: 'Full access to TOEFL, IELTS, and GRE' },
       { ko: '누적 어휘·오답 패턴 DB 시험 간 자동 승계', en: 'Cross-exam learner state transfer' },
     ],
   },
@@ -363,7 +365,7 @@ const IELTS_BIOACOUSTICS_LECTURE =
   'Professor: "In Part 4 today, we turn to marine bioacoustics—specifically, how commercial shipping noise interferes with baleen whale migration. Low-frequency engine rumble travels hundreds of kilometres underwater, overlapping directly with the frequency band whales use to locate breeding partners. Recent trials off the Scottish coast showed that reducing vessel speed by just 15 percent lowered underwater acoustic intensity by nearly 40 percent, while also cutting fuel consumption. Keep in mind that policymakers initially worried slower transit would disrupt port schedules, yet coordinated arrival slots offset most of the delay."';
 
 export const EXAM_QUESTION_BANK: ExamQuestion[] = [
-  // ===================== TOEFL iBT (Jan 2026) — RC Academic Passage (3Q on 1 full passage!) =====================
+  // ===================== TOEFL iBT — RC Academic Passage (3Q on 1 full passage!) =====================
   {
     id: 'toefl_rc_ac_1',
     taskId: 'toefl_rc_academic',
@@ -494,7 +496,7 @@ export const EXAM_QUESTION_BANK: ExamQuestion[] = [
     },
   },
 
-  // TOEFL 2026 — Complete the Words (3 rapid short-answer items)
+  // TOEFL — Complete the Words (3 rapid short-answer items)
   {
     id: 'toefl_r_complete_1',
     taskId: 'toefl_rc_complete',
@@ -505,7 +507,7 @@ export const EXAM_QUESTION_BANK: ExamQuestion[] = [
     inMock: true,
     paceSec: 30,
     patternTag: 'toefl_complete_words',
-    patternLabel: { ko: 'TOEFL 2026 · Complete the Words (어근/품사)', en: 'TOEFL 2026 · Complete the Words' },
+    patternLabel: { ko: 'TOEFL · Complete the Words (어근/품사)', en: 'TOEFL · Complete the Words' },
     title: 'Complete the Words — Rapid Item 1/3',
     passage:
       'Urban planners deploy solar microgrids to miti____ power outages during summer heatwaves.',
@@ -536,7 +538,7 @@ export const EXAM_QUESTION_BANK: ExamQuestion[] = [
     inDiagnostic: true,
     paceSec: 30,
     patternTag: 'toefl_complete_words',
-    patternLabel: { ko: 'TOEFL 2026 · Complete the Words (형용사/부사)', en: 'TOEFL 2026 · Complete the Words' },
+    patternLabel: { ko: 'TOEFL · Complete the Words (형용사/부사)', en: 'TOEFL · Complete the Words' },
     title: 'Complete the Words — Rapid Item 2/3',
     passage:
       'Before approving the bridge renovation, engineers must substan_____ their cost estimates with independent soil data.',
@@ -562,7 +564,7 @@ export const EXAM_QUESTION_BANK: ExamQuestion[] = [
     format: 'short_answer',
     paceSec: 30,
     patternTag: 'toefl_complete_words',
-    patternLabel: { ko: 'TOEFL 2026 · Complete the Words (명사화)', en: 'TOEFL 2026 · Complete the Words' },
+    patternLabel: { ko: 'TOEFL · Complete the Words (명사화)', en: 'TOEFL · Complete the Words' },
     title: 'Complete the Words — Rapid Item 3/3',
     passage:
       'Prolonged drought can exacer____ regional food shortages by reducing reservoir levels.',
@@ -581,7 +583,7 @@ export const EXAM_QUESTION_BANK: ExamQuestion[] = [
     },
   },
 
-  // TOEFL 2026 — Read in Daily Life (2 items)
+  // TOEFL — Read in Daily Life (2 items)
   {
     id: 'toefl_r_daily_1',
     taskId: 'toefl_rc_daily',
@@ -591,7 +593,7 @@ export const EXAM_QUESTION_BANK: ExamQuestion[] = [
     inMock: true,
     paceSec: 36,
     patternTag: 'toefl_daily_life',
-    patternLabel: { ko: 'TOEFL 2026 · Read in Daily Life (시간 계산)', en: 'TOEFL 2026 · Read in Daily Life' },
+    patternLabel: { ko: 'TOEFL · Read in Daily Life (시간 계산)', en: 'TOEFL · Read in Daily Life' },
     visualType: 'toefl_daily_notice',
     title: 'Main Science Library — Finals Week Extended Schedule (Q1/2)',
     passage: 'See the official university library notice.',
@@ -623,7 +625,7 @@ export const EXAM_QUESTION_BANK: ExamQuestion[] = [
     format: 'mcq',
     paceSec: 36,
     patternTag: 'toefl_daily_life',
-    patternLabel: { ko: 'TOEFL 2026 · Read in Daily Life (세부 규정)', en: 'TOEFL 2026 · Read in Daily Life Policy' },
+    patternLabel: { ko: 'TOEFL · Read in Daily Life (세부 규정)', en: 'TOEFL · Read in Daily Life Policy' },
     visualType: 'toefl_daily_notice',
     title: 'Main Science Library — Finals Week Extended Schedule (Q2/2)',
     passage: 'See the official university library notice.',
@@ -647,7 +649,7 @@ export const EXAM_QUESTION_BANK: ExamQuestion[] = [
     },
   },
 
-  // TOEFL 2026 — LC Academic Lecture (3 authentic MCQ items on 1 REAL audible lecture!)
+  // TOEFL — LC Academic Lecture (3 authentic MCQ items on 1 REAL audible lecture!)
   {
     id: 'toefl_lc_lec_1',
     taskId: 'toefl_lc_lecture',
@@ -751,7 +753,7 @@ export const EXAM_QUESTION_BANK: ExamQuestion[] = [
     },
   },
 
-  // TOEFL 2026 — LC Campus Conversation (2Q)
+  // TOEFL — LC Campus Conversation (2Q)
   {
     id: 'toefl_l_map_1',
     taskId: 'toefl_lc_campus',
@@ -823,7 +825,7 @@ export const EXAM_QUESTION_BANK: ExamQuestion[] = [
     },
   },
 
-  // TOEFL 2026 — Build a Sentence (2 items)
+  // TOEFL — Build a Sentence (2 items)
   {
     id: 'toefl_w_build_1',
     taskId: 'toefl_wr_build',
@@ -834,7 +836,7 @@ export const EXAM_QUESTION_BANK: ExamQuestion[] = [
     inMock: true,
     paceSec: 40,
     patternTag: 'toefl_build_sentence',
-    patternLabel: { ko: 'TOEFL 2026 WR · Build a Sentence (도입 분사구문)', en: 'TOEFL 2026 · Build a Sentence' },
+    patternLabel: { ko: 'TOEFL WR · Build a Sentence (도입 분사구문)', en: 'TOEFL · Build a Sentence' },
     title: 'Build a Sentence (Q1/2)',
     passage: 'Arrange the phrase tiles to form a grammatical sentence.',
     question: 'Build a complete grammatical sentence:',
@@ -859,7 +861,7 @@ export const EXAM_QUESTION_BANK: ExamQuestion[] = [
     format: 'build_sentence',
     paceSec: 40,
     patternTag: 'toefl_build_sentence',
-    patternLabel: { ko: 'TOEFL 2026 WR · Build a Sentence (양보절 Although)', en: 'TOEFL 2026 · Build a Sentence (Concession)' },
+    patternLabel: { ko: 'TOEFL WR · Build a Sentence (양보절 Although)', en: 'TOEFL · Build a Sentence (Concession)' },
     title: 'Build a Sentence (Q2/2)',
     passage: 'Arrange the phrase tiles to form a concession sentence.',
     question: 'Build a complete grammatical sentence:',

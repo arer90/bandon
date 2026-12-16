@@ -82,7 +82,7 @@ export const EXAM_META: Record<
   { name: string; formatSummary: BilingualText; scale: string }
 > = {
   toefl2026: {
-    name: 'TOEFL iBT (Jan 2026)',
+    name: 'TOEFL iBT',
     formatSummary: {
       ko: '약 90분 실시험 · Reading(30m 적응형) · Listening(29m 적응형) · Writing(23m) · Speaking(8m)',
       en: '~90m active · Adaptive R(30m) & L(29m) · Linear W(23m) · Streamlined S(8m)',
@@ -255,7 +255,7 @@ export const INITIAL_HERMES_MEMORY: HermesMemoryState = {
     {
       id: 'tpl_toefl_disc',
       exam: 'toefl2026',
-      taskLabel: { ko: 'TOEFL 2026 Academic Discussion 슬롯', en: 'TOEFL 2026 Academic Discussion Slot' },
+      taskLabel: { ko: 'TOEFL Academic Discussion 슬롯', en: 'TOEFL Academic Discussion Slot' },
       skeleton:
         'Building on [PEER_NAME]’s point about [TOPIC], I believe [POSITION] primarily because [REASON_SLOT].',
       slots: [
@@ -407,10 +407,10 @@ export const VERIFIED_DRILL_ITEMS: DrillItem[] = [
     exam: 'toefl2026',
     skill: 'reading',
     weaknessId: 'w_tfng',
-    typeTag: { ko: 'TOEFL 2026 Reading · Daily Life + Complete the Words', en: 'TOEFL 2026 Reading · Read in Daily Life' },
+    typeTag: { ko: 'TOEFL Reading · Daily Life + Complete the Words', en: 'TOEFL Reading · Read in Daily Life' },
     title: {
-      ko: '도서관 연장 개방 안내문 (TOEFL 2026 일상 실용 지문 · 36초 기준)',
-      en: 'Library Extended Hours Notice (TOEFL 2026 Daily Life · 36s Target)',
+      ko: '도서관 연장 개방 안내문 (TOEFL 일상 실용 지문 · 36초 기준)',
+      en: 'Library Extended Hours Notice (TOEFL Daily Life · 36s Target)',
     },
     passage:
       'Notice — Main Science Library (Finals Week):\nStarting Monday, Study Floors 2 and 3 will remain open until 2:00 AM. Please note that the print desk closes at 9:00 PM as usual, and group pods must be reserved at least two hours in advance via the campus portal.',
@@ -425,8 +425,8 @@ export const VERIFIED_DRILL_ITEMS: DrillItem[] = [
     correctKey: 'B',
     evidenceSpan: 'group pods must be reserved at least two hours in advance via the campus portal.',
     hint30Sec: {
-      ko: '💡 30초 힌트: TOEFL 2026 Daily Life는 문항당 평균 ~36초 속도전입니다! 11:00 PM 기준 "2시간 전 온라인 예약" = 9:00 PM까지 포털 예약.',
-      en: '💡 30s Hint: TOEFL 2026 Daily Life averages ~36s/item! "Two hours in advance" before 11:00 PM = reserve online by 9:00 PM.',
+      ko: '💡 30초 힌트: TOEFL Daily Life는 문항당 평균 ~36초 속도전입니다! 11:00 PM 기준 "2시간 전 온라인 예약" = 9:00 PM까지 포털 예약.',
+      en: '💡 30s Hint: TOEFL Daily Life averages ~36s/item! "Two hours in advance" before 11:00 PM = reserve online by 9:00 PM.',
     },
     explanation: {
       ko: '프린트 데스크는 9 PM에 닫히지만 그룹 포드는 캠퍼스 포털에서 최소 2시간 전 예약해야 하므로 11 PM 이용 시 늦어도 9 PM까지 온라인 예약(B)이 정답입니다.',
@@ -492,7 +492,7 @@ export const VERIFIED_DRILL_ITEMS: DrillItem[] = [
     exam: 'toefl2026',
     skill: 'listening',
     weaknessId: 'w_listening_selfcorr',
-    typeTag: { ko: 'TOEFL 2026 Listening · 화자 번복 함정', en: 'TOEFL 2026 Listening · Speaker Self-Correction' },
+    typeTag: { ko: 'TOEFL Listening · 화자 번복 함정', en: 'TOEFL Listening · Speaker Self-Correction' },
     title: {
       ko: '캠퍼스 연구실 세미나 일정 변경 (TTS 음성 재생 지원)',
       en: 'Campus Lab Seminar Schedule Update (TTS Audio Ready)',
@@ -587,8 +587,8 @@ export const TOEFL_BUILD_SENTENCE_PUZZLES = [
   {
     id: 'bs_1',
     prompt: {
-      ko: 'TOEFL 2026 Writing — Build a Sentence (결정론적 규칙 채점 · 0ms · ₩0)',
-      en: 'TOEFL 2026 Writing — Build a Sentence (Deterministic Rule Check · 0ms · $0)',
+      ko: 'TOEFL Writing — Build a Sentence (결정론적 규칙 채점 · 0ms · ₩0)',
+      en: 'TOEFL Writing — Build a Sentence (Deterministic Rule Check · 0ms · $0)',
     },
     tokens: ['can', 'By investing', 'governments', 'in solar grids,', 'mitigate emissions.'],
     expected: ['By investing', 'in solar grids,', 'governments', 'can', 'mitigate emissions.'],

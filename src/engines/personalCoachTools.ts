@@ -11,7 +11,7 @@ export interface PersonalTemplateItem {
   text: string;
   createdAt: string;
   updatedAt?: string;
-  lesson?: { task: string; errorKey?: string; sourceItemId: string; original?: string; correction?: string; sourceResponse?:string; reviewAt: string };
+  lesson?: { task: string; errorKey?: string; phrase?:string; sourceItemId: string; original?: string; correction?: string; sourceResponse?:string; reviewAt: string };
 }
 
 export interface SpokenAttemptLog {

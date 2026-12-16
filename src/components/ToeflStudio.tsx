@@ -1,3 +1,5 @@
+import {UniversalCoach, FitReview, useUniversalCoach,type Coach} from './UniversalCoach';
+import {coachTasks,type Fit} from '../engines/universalCoach';
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import { ArrowRight, AudioLines, BookOpen, Check, ChevronLeft, ClipboardCheck, Headphones, Lightbulb, LockKeyhole, Mic, PenLine, Play, Sparkles, Timer, X } from 'lucide-react';
 import { FULL, PRACTICE_A, ORDER, RETEST, SECTIONS, TASK, audioSrc, type Item, type Track } from '../data/toefl2026';
@@ -5,9 +7,11 @@ import { answerFrame, evaluateItem, isObjective, measure, nextFresh, objectiveHi
 import { FORM_B, FORM_B_PRACTICE } from '../data/toeflFormB';
 import { TOEFL_RUBRICS, getToeflRubric } from '../data/toeflRubric';
 import { ToeflResultRubric, ToeflReviewMatrix } from './ToeflRubricPanel';
+import { ToeflTemplateBuilder } from './ToeflTemplateBuilder';
 import { ToeflPlans } from './ToeflPlans';
 import { ToeflSpeechEvidence } from './ToeflSpeechEvidence';
-import { languageCorrections, buildPersonalFrame, parseLearningPreferences, checkTransfer, pickTransferPrompt, learningSignals, vocabularyForTask } from '../engines/toeflPersonal';
+import { SkillTechTree } from './SkillTechTree';
+import { languageCorrections, buildPersonalFrame, phraseReused, checkTransfer, pickTransferPrompt, learningSignals } from '../engines/toeflPersonal';
 import { reviewAttempt } from '../engines/toeflReview';
 import { getBandOnAiRequestHeaders } from '../engines/aiRuntimePrefs';
 import { classifyGrammarCategory, type GrammarMistakeEntry } from '../engines/grammarMistakeLog';
@@ -23,8 +27,10 @@ type Report={session:Session; records:AttemptRecord[]; recordings:Record<string,
 type Props={
  tab:StudioTab; navigationVersion:number; lang:Lang; attempts:AttemptRecord[]; templates:PersonalTemplateItem[]; initialSection?:Track;
  onTab:(x:StudioTab)=>void; onRecord:(r:AttemptRecord[])=>void; onTemplate:(t:PersonalTemplateItem)=>void;
+ onFit:(a:AttemptRecord,fit:Fit)=>void;
  onDeleteTemplate:(id:string)=>void; onFocus:(x:boolean)=>void; onAccount:()=>void; onTools:()=>void;
  onExamChange:()=>void; isSignedIn:boolean; onLegacyClinic:()=>void;
+ grammarMistakes?:GrammarMistakeEntry[];
  onLogGrammarMistake?:(entry:GrammarMistakeEntry)=>void;
 };
 const uniqueId=()=>globalThis.crypto?.randomUUID?.()??String(Date.now()+Math.random());
@@ -35,7 +41,7 @@ const normalTokens=(s:string)=>s.match(/[\p{L}\p{N}’']+/gu)??[];
 const clock=(t:number)=>Math.floor(t/60).toString().padStart(2,'0')+':'+(t%60).toString().padStart(2,'0');
 const newSessionId=()=>uniqueId();
 const itemIndex=new Map([...PRACTICE_A,...FORM_B,...FORM_B_PRACTICE,...RETEST].map(x=>[x.id,x]));
-const lookup=(id:string)=>itemIndex.get(id);
+
 const reviewExample=():Report=>{
  const question=FULL.find(x=>x.id==='wr-email-main')!;
  const id='rubric-example';
@@ -63,14 +69,24 @@ export function ToeflStudio(props:Props){
  const formName=form.toUpperCase();
  const [cohort,setCohort]=useState<ToeflCohort|null>(null);
  const [favorites,setFavorites]=useState(()=>{try{return localStorage.getItem('bandon-toefl-favorites')??''}catch{return ''}});
- const [templateTask,setTemplateTask]=useState(TASK.interview);
- const [profileStatus,setProfileStatus]=useState(false);
- const preferences=useMemo(()=>parseLearningPreferences(favorites),[favorites]);
+ const [templateTask,setTemplateTask]=useState<string>('');
+ const [sourceId,setSourceId]=useState<string>();
  const [editId,setEditId]=useState<string>();
  const [editText,setEditText]=useState('');
- const practiceItems=useMemo(()=>practiceBank(section,task,attempts,limit,criteria),[section,task,attempts,limit,criteria]);
+ const [offset,setOffset]=useState(0);
+ const pool=useMemo(()=>practiceBank(section,task,attempts,Infinity,criteria),[section,task,attempts,criteria,props.navigationVersion]);
+ const seenIds=new Set(attempts.filter(a=>a.toefl).map(a=>a.itemId));
+ const unseen=pool.filter(i=>!seenIds.has(i.id));
+ const deck=unseen.length?unseen:pool;
+ const starts=deck.flatMap((item,i)=>!i||item.group!==deck[i-1].group?[i]:[]);
+ const cut=starts[offset%starts.length]??0;
+ const practiceItems=[...deck.slice(cut),...deck.slice(0,cut)].slice(0,limit);
  const myTemplates=templates.filter(t=>t.exam==='toefl2026');
  const reports=attempts.filter(a=>a.exam==='toefl2026'&&a.toefl);
+ const generated=useMemo(()=>new Map(attempts.flatMap(a=>a.toefl?.generated&&a.itemId.startsWith('ai-')?[[a.itemId,a.toefl.generated] as const]:[])),[attempts]);
+ const lookup=(id:string)=>itemIndex.get(id)??generated.get(id);
+ const coach=useUniversalCoach({history:attempts,lang,lookup,preferences:favorites,onFit:props.onFit,
+   start:item=>start([item],'coach',T('AI 맞춤 연습','AI targeted practice'))});
  const latestSessions=useMemo(()=>{
   const runs=new Map<string,AttemptRecord[]>();
   for(const a of attempts)if(a.exam==='toefl2026'&&a.toefl?.sessionId&&lookup(a.itemId)){
@@ -88,41 +104,56 @@ export function ToeflStudio(props:Props){
  useEffect(()=>()=>{if(report)Object.values(report.recordings).forEach(URL.revokeObjectURL)},[report]);
  function start(items:Item[],m:Mode,title:string,timed=false,template?:PersonalTemplateItem,sessionForm?:'a'|'b'){
   if(items.length===0) return;
-  setReport(null);setSession({id:newSessionId(),items,mode:m,title,timed,template,form:sessionForm});
+  window.scrollTo(0,0);setReport(null);setSession({id:newSessionId(),items,mode:m,title,timed,template,form:sessionForm});
  }
  function finish(result:Report){
-  onRecord(result.records);
+  window.scrollTo(0,0);onRecord(result.records);
   setSession(null);
   setReport(result);
  }
  function practice(k:Track,c?:string){
   setReport(null);setSection(k);setTask('');setCriteria(c);onTab('practice');
  }
- function saveFrame(item:Item,fix?:Correction,forceText?:string,sourceResponse?:string){
+ function saveFrame(item:Item,fix?:Correction,forceText?:string,sourceResponse?:string,phrase?:string){
   const frame=forceText??buildPersonalFrame(item.task,fix,favorites,lang);
   if(!frame)return;
-  if(myTemplates.some(t=>t.lesson?.task===item.task&&t.text===frame))return;
+  if(myTemplates.some(t=>t.lesson?.task===item.task&&t.text===frame&&t.lesson?.sourceItemId===item.id&&t.lesson?.phrase===phrase))return;
   onTemplate({id:uniqueId(),exam:'toefl2026',skill:item.track==='writing'?'writing':'speaking',slot:'intro',
    text:frame,createdAt:new Date().toISOString(),
-   lesson:{task:item.task,errorKey:fix?.key,sourceItemId:item.id,original:fix?.before,correction:fix?.after,sourceResponse:sourceResponse?.slice(0,2400),reviewAt:new Date(Date.now()+86400000).toISOString()}});
+   lesson:{task:item.task,errorKey:fix?.key,phrase,sourceItemId:item.id,original:fix?.before,correction:fix?.after,sourceResponse:sourceResponse?.slice(0,2400),reviewAt:new Date(Date.now()+86400000).toISOString()}});
  }
  function retest(template:PersonalTemplateItem){
   if(!template.lesson)return;
   const item=pickTransferPrompt({task:template.lesson.task,key:template.lesson.errorKey,attempts,sourceItemId:template.lesson.sourceItemId});
   if(item){start([item],'retest',T('새 주제 재시험','Fresh-prompt retest'),true,template);}
  }
+ const latestAnswer=reports.find(a=>a.toefl?.result==='ungraded'&&a.userAnswer.trim()&&[TASK.email,TASK.discussion,TASK.interview].includes(a.taskId??''));
+ const pending=myTemplates.find(t=>t.lesson&&(t.lesson.errorKey||t.lesson.phrase)&&
+    !reports.some(a=>a.toefl?.transferTemplateId===t.id&&(t.lesson?.errorKey?a.toefl.transfer==='pass':phraseReused(t.lesson?.phrase??'',a.userAnswer,t.lesson?.sourceResponse)))&&
+    pickTransferPrompt({task:t.lesson.task,key:t.lesson.errorKey,attempts,sourceItemId:t.lesson.sourceItemId}));
+ function nextStep(){
+   if(pending){retest(pending);return}
+   if(latestAnswer&&latestAnswer.toefl?.transfer!=='pass'){
+     setSourceId(latestAnswer.id);setTemplateTask(latestAnswer.taskId!);onTab('templates');return;
+   }
+   const task=latestAnswer?.taskId===TASK.email?TASK.interview:TASK.email;
+   start(practiceBank(task===TASK.email?'writing':'speaking',task,attempts,1),'coach',task);
+ }
  if(session)return <TestRoom key={session.id} session={session} finish={finish} lang={lang}
-    cancel={()=>setSession(null)} coachTemplate={myTemplates[0]}/>;
- if(report)return <TestReport report={report} lang={lang} history={attempts}
-    back={()=>setReport(null)} save={saveFrame} openTemplates={()=>onTab('templates')} signedIn={props.isSignedIn} onRecord={onRecord} onTools={props.onTools} onLogGrammarMistake={props.onLogGrammarMistake}/>;
+    cancel={()=>setSession(null)} coachTemplates={myTemplates} universal={coach.current?.core}/>;
+ if(report)return <TestReport coach={coach} report={report} lang={lang} history={attempts}
+    back={()=>setReport(null)} save={saveFrame} openTemplates={(task,id)=>{setSourceId(id);setTemplateTask(task??'');onTab('templates')}} signedIn={props.isSignedIn} onRecord={onRecord} onTools={props.onTools} onLogGrammarMistake={props.onLogGrammarMistake}/>;
  return <div className="tb">
  {tab==='board'&&<>
    <section className="tb-overview">
     <div className="tb-overview-main">
-     <p className="tb-kicker">TOEFL iBT · 2026</p>
+     <p className="tb-kicker">TOEFL iBT</p>
      <h1>{T('어디서 부족한지부터','Know what to work on')}</h1>
-     <p>{T('평가 기준을 보고, 내 답안의 잘한 점과 보완점을 확인하세요.','See what each task evaluates, then inspect strengths and gaps in your own answers.')}</p>
-     <div className="tb-actions"><button className="tb-primary" onClick={()=>onTab('practice')}>{T('유형 연습 시작','Start practice')}<ArrowRight size={17}/></button>
+     <p>{pending?T('지난 표현을 다른 주제에서도 쓸 수 있는지 힌트 없이 확인하세요.','Check your correction without hints on a new topic.'):
+      latestAnswer&&latestAnswer.toefl?.transfer!=='pass'?T('최근 답안에서 내 표현을 골라 다음 연습에 쓸 틀을 만드세요.','Build a reusable template from your recent answer.'):
+      T('한 문제를 풀고, 내 표현으로 템플릿을 만든 뒤 새 주제로 확인하세요.','Try one prompt, shape a template from your words and test it on a new topic.')}</p>
+     <div className="tb-actions"><button className="tb-primary" onClick={nextStep}>{pending?T('내 표현 재시험','Retest correction'):latestAnswer&&latestAnswer.toefl?.transfer!=='pass'?T('최근 답안으로 만들기','Use latest answer'):latestAnswer?.taskId===TASK.email?T('인터뷰 한 문제','Try an interview'):T('이메일 한 문제','Try an email')}<ArrowRight size={17}/></button>
+      <button className="tb-outline" onClick={()=>onTab('practice')}>{T('유형 연습 시작','Start practice')}</button>
       <button className="tb-outline" onClick={()=>setReport(reviewExample())}>{T('답안 평가 예시 보기','See a sample review')}</button></div>
     </div>
     <aside className="tb-overview-side">
@@ -131,6 +162,7 @@ export function ToeflStudio(props:Props){
       <button className="tb-overview-link" onClick={()=>onTab('mock')}>{T('정규 모의 둘러보기','Browse full-length tests')} <ArrowRight size={15}/></button>
     </aside>
    </section>
+   <UniversalCoach coach={coach}/>
    <div className="tb-caption"><div><h2>{T('파트별 평가','Your four sections')}</h2><p>{T('실전의 최근 고유 문항 최대 20개 · 코치 연습 평균은 상세에 별도 표시','Up to 20 recent unique exam-mode items · coached practice shown separately')}</p></div>
     <span className="tb-tag">{T('BandOn 자체 지표','BandOn practice metrics')}</span></div>
    <div className="tb-grid four">{ORDER.map(k=>{const I=icons[k],m=observed[k];return <button key={k} className={'tb-card tb-part '+(k===inspect?'tb-selected':'')} type="button" onClick={()=>setInspect(k)} aria-pressed={k===inspect}>
@@ -147,6 +179,23 @@ export function ToeflStudio(props:Props){
       }}><span><b>{name}</b><small>{new Date(first.timestamp).toLocaleDateString()} · {rows.length}{T('개 답안',' answers')}</small></span><ArrowRight size={16}/></button>;
     })}</section>}
    <ToeflReviewMatrix track={inspect} attempts={attempts} lang={lang} lookup={lookup} onPractice={(k,taskID)=>{setSection(k);setTask(taskID);setCriteria(undefined);onTab('practice')}}/>
+   <SkillTechTree
+     lang={lang}
+     exam="toefl2026"
+     attempts={attempts}
+     grammarMistakes={props.grammarMistakes ?? []}
+     onSelectNode={(node) => {
+       if (node.section === 'grammar') {
+         props.onLegacyClinic();
+         onTab('prescription');
+         return;
+       }
+       setSection(node.section as Track);
+       setTask(node.targetTask ?? '');
+       setCriteria(undefined);
+       onTab('practice');
+     }}
+   />
    <section className="tb-card tb-benchmark">
     <h3>{T('사용자 평균','Learner benchmark')}</h3>
     {cohort?<><p className="tb-stat-note">{T('정규 모의 A · 최근 90일 · 동의한 사용자','Form A · last 90 days · opt-in test takers')}: {cohort.n}</p>
@@ -164,7 +213,11 @@ export function ToeflStudio(props:Props){
      {[...new Set(FULL.filter(i=>i.track===section).map(i=>i.task))].map(t=><option key={t}>{t}</option>)}</select></label>
     <label className="tb-field">{T('최대 문항 수','Max items')}<select aria-label={T('최대 문항 수','Max items')} value={limit} onChange={e=>setLimit(Number(e.target.value))}>{[1,5,10,20,50].map(n=><option key={n}>{n}</option>)}</select></label>
     {criteria&&<button className="tb-outline" onClick={()=>setCriteria(undefined)}>{criteria} <X size={14}/></button>}
-    <p><b>{practiceItems.length}{T('문항 선택됨',' items selected')}</b> · {T('처음 보는 문제 우선','Unseen groups first')}</p>
+    <p><b>{practiceItems.length}{T('문항 선택됨',' items selected')}</b> · {T('전체','Pool')} {pool.length} · {T('미응시','Unseen')} {unseen.length}</p>
+    <p>{!pool.length?T('조건에 맞는 문항이 없어요. 위 필터를 해제해 주세요.','No matches. Clear the filter above.'):unseen.length?T('미응시 문제만 무작위로 골랐어요.','Random selection from unseen items only.'):T('새 문항을 모두 풀었어요. 복습 모드로 진행합니다.','Pool completed. Reviewing previous items.')}</p>
+    {practiceItems.some(i=>i.kind==='speech'&&!i.audio)&&<p>{T('텍스트로 질문을 읽고 말하는 연습이 포함됩니다.','Includes spoken responses to written prompts.')}</p>}
+    {starts.length>1&&<button className="tb-outline" onClick={()=>setOffset(v=>v+1+Math.floor(Math.random()*(starts.length-1)))}>{T('다시 뽑기','Reshuffle')}</button>}
+    {practiceItems[0]?.id.startsWith('studio-')&&<p className="tb-kicker">{T('첫 주제','First topic')} · {practiceItems[0].id.split('-')[1]}</p>}
     <p>{T('일부 유형 연습은 A형과 겹치지만, B형과 무힌트 재시험 문제는 연습과 분리했어요.','Some drills overlap Form A. Form B and fresh retests are kept separate.')}</p>
    </section>
    <section className="tb-card"><h2>{T('02 · 풀이 방식','02 · Choose a mode')}</h2>
@@ -179,7 +232,7 @@ export function ToeflStudio(props:Props){
        <small>{isA?T('첫 응시 권장 · 일부 연습 문항과 공유','First attempt · overlaps some drills'):T('별도 문제·지문·음원 · 새 실력 확인','Independent items, texts, and audio')}</small></span><span className="tb-form-dot" aria-hidden="true"/></button>;
    })}</div>
    <section className="tb-hero tb-mockhero"><div><p className="tb-kicker">{T('고정형 · 정규 길이','FIXED FORM · FULL LENGTH')}</p>
-     <h2>{T('2026 정규 모의 ','2026 Full-Length Form ')}{formName}</h2><p>{T('RC → LC → WR → SP · 120문항 · 영역 합계 90분','RC → LC → WR → SP · 120 items · 90 timed minutes')}</p>
+     <h2>{T('정규 모의 ','Full-Length Form ')}{formName}</h2><p>{T('RC → LC → WR → SP · 120문항 · 영역 합계 90분','RC → LC → WR → SP · 120 items · 90 timed minutes')}</p>
      <button className="tb-primary" disabled={!formItems.length} onClick={()=>start(formItems,'exam',T('정규 모의 ','Form ')+formName,true,undefined,form)}>{T('120문항 모의 시작','Start 120-item mock')}<ArrowRight size={17}/></button>
    </div><div className="tb-mock-meta">{ORDER.map(k=><div key={k}><b>{SECTIONS[k].short}</b><span>{SECTIONS[k].count} {T('문항','items')}</span><small>{SECTIONS[k].minutes}{T('분',' min')}</small></div>)}</div></section>
    <div className="tb-caption"><h2>{T('섹션 모의','Section mocks')}</h2><span className="tb-tag">{T('현재 선택한 세트의 문항','Items from the selected form')}</span></div>
@@ -195,31 +248,12 @@ export function ToeflStudio(props:Props){
   <button className="tb-outline" onClick={props.onLegacyClinic}>{T('문법·단어장 도구 열기','Open grammar drills and vocabulary tools')}<ArrowRight size={15}/></button>
  </>}
  {tab==='templates'&&<><Title icon={<PenLine size={19}/>} title={T('내 템플릿','My templates')} sub={T('익숙한 표현과 실제 교정이 출발점입니다. 같은 답을 외우지 말고 새 주제에서 검증하세요.','Start with familiar phrases and actual corrections; verify on a different prompt.')}/>
-  <div className="tb-grid two">
-    <section className="tb-card"><h2>{T('내 표현과 경험','My language and examples')}</h2><p>{T('예: it saves me a lot of time / AI 연구 경험 / 공손한 이메일 요청. 이 설정은 이 브라우저에 저장됩니다.','Example: it saves me a lot of time / a research project / a polite request. Saved in this browser.')}</p>
-    <div className="tb-actions"><span className="tb-tag">{T('선호 표현','Phrases')} {preferences.vocabulary.length}</span><span className="tb-tag">{T('문법','Grammar')} {preferences.grammar.length}</span><span className="tb-tag">{T('주제','Topics')} {preferences.topics.length}</span></div>
-    <textarea aria-label={T('선호 표현·문법·경험','Familiar language and topics')} value={favorites} maxLength={500} onChange={e=>{setFavorites(e.target.value);setProfileStatus(false)}} rows={3}/>
-    <div className="tb-actions"><button className="tb-outline" onClick={()=>{try{localStorage.setItem('bandon-toefl-favorites',favorites);setProfileStatus(true)}catch{setProfileStatus(false)}}}>{T('선호 저장','Save preferences')}</button>{profileStatus&&<span role="status">{T('저장됨','Saved')}</span>}</div></section>
-    <section className="tb-card"><h2>{T('과제별 템플릿 만들기','Create a task template')}</h2>
-     <label className="tb-field">{T('과제','Task')}<select value={templateTask} onChange={e=>setTemplateTask(e.target.value)}>{[TASK.interview,TASK.email,TASK.discussion].map(t=><option key={t}>{t}</option>)}</select></label>
-     <p>{T('최근 같은 과제의 답안에서 확인한 교정을 우선 반영합니다.','Uses the latest detected correction from the same task.')}</p>
-     <button className="tb-primary" onClick={()=>{
-       const prev=reports.find(a=>a.taskId===templateTask&&a.toefl?.correctionKeys?.length);
-       const item=(prev&&itemIndex.get(prev.itemId))??FULL.find(i=>i.task===templateTask);
-       if(!item)return;
-       const fix=prev?languageCorrections(templateTask,prev.userAnswer)[0]:undefined;
-       saveFrame(item,fix,undefined,prev?.userAnswer);
-     }}>{T('내 답안 구조 저장','Save my answer structure')}<Check size={15}/></button>
-    </section>
-  </div>
-  <section className="tb-card"><h2>{T('과제별 추천 표현','Language for this task')}</h2>
-    <p>{T('공식 기출 원문이 아닌 과제 대비용 표현입니다. 템플릿에 넣고 싶은 표현만 고르세요.','Curated study phrases, not copied test content. Add only expressions you want to use.')}</p>
-    <div className="tb-grid two">{vocabularyForTask(templateTask,preferences,4).map(card=><div className="tb-vocab" key={card.phrase}>
-       <strong>{card.phrase}</strong><p>{card.gloss[lang]} · {card.example}</p>
-       <button className="tb-link" disabled={preferences.vocabulary.some(x=>x.toLowerCase()===card.phrase.toLowerCase())} onClick={()=>{setFavorites(s=>(s.trim()?s.trim()+'\n':'')+'어휘: '+card.phrase);setProfileStatus(false)}}>{T('선호 표현에 추가','Add to preferred phrases')}</button>
-    </div>)}</div>
-  </section>
-  <div className="tb-caption"><h2>{T('저장된 답안 구조','Saved answer structures')}</h2><span className="tb-tag">{myTemplates.length}</span></div>
+  <UniversalCoach coach={coach}/>
+  <details className="tb-card" open={!!sourceId}><summary>{T('과제별 세부 편집 · 표현과 문법 선호 설정','Task editor and language preferences')}</summary>
+  <ToeflTemplateBuilder {...{reports,lang,lookup,favorites,setFavorites,sourceId}} initialTask={templateTask}
+    tools={props.onTools} save={saveFrame} fallback={task=>FULL.find(i=>i.task===task)!}
+    practice={value=>{setSection(value===TASK.interview?'speaking':'writing');setTask(value);setLimit(1);setCriteria(undefined);setMode('coach');onTab('practice')}}/></details>
+  <div className="tb-caption" id="saved-frames"><h2>{T('저장된 답안 구조','Saved answer structures')}</h2><span className="tb-tag">{myTemplates.length}</span></div>
   {!myTemplates.length&&<div className="tb-card tb-empty">{T('아직 저장한 템플릿이 없어요. 과제를 고르거나 제출 후 교정을 저장하세요.','No templates yet. Pick a task or save a correction after submission.')}</div>}
   <div className="tb-grid two">{myTemplates.map(t=>{
     const result=reports.find(a=>a.toefl?.transferTemplateId===t.id);
@@ -230,8 +264,8 @@ export function ToeflStudio(props:Props){
      <div className="tb-actions"><button className="tb-primary" disabled={!editText.trim()} onClick={()=>{onTemplate({...t,text:editText.trim(),updatedAt:new Date().toISOString()});setEditId(undefined)}}>{T('수정 저장','Save changes')}</button>
      <button className="tb-outline" onClick={()=>setEditId(undefined)}>{T('취소','Cancel')}</button></div></>:<><pre>{t.text}</pre>
      <button className="tb-link" onClick={()=>{setEditText(t.text);setEditId(t.id)}}>{T('수정','Edit')}</button></>}
-     {t.lesson&&<p>{T('다음 복습 권장일','Suggested review')}: {new Date(t.lesson.reviewAt).toLocaleDateString()} · {result?transferLabel(result.toefl?.transfer,lang):T('아직 재시험 없음','Not retested')}</p>}
-     {t.lesson&&<button className="tb-outline" disabled={!fresh} onClick={()=>retest(t)}>{fresh?T('새 주제로 무힌트 재시험','Retest on an unseen prompt'):T('새 문제 준비 중','No unused prompt left')}<ArrowRight size={15}/></button>}
+     {t.lesson&&<p>{T('다음 복습 권장일','Suggested review')}: {new Date(t.lesson.reviewAt).toLocaleDateString()} · {result?lessonOutcome(t,result,lang):T('아직 재시험 없음','Not retested')}</p>}
+     {t.lesson&&<button className="tb-outline" disabled={!fresh} onClick={()=>retest(t)}>{fresh?T('새 주제로 무힌트 재시험','Retest on an unseen prompt'):T('이 유형의 새 문제를 모두 풀었어요','No unused prompt left')}<ArrowRight size={15}/></button>}
     </section>;
   })}</div></>}
  {tab==='plans'&&<ToeflPlans lang={lang} isSignedIn={props.isSignedIn} onAccount={props.onAccount} attempts={reports}/>}
@@ -240,6 +274,13 @@ export function ToeflStudio(props:Props){
 
 function Title({title,sub,icon}:{title:string;sub:string;icon:React.ReactNode}){
  return <div className="tb-title"><span className="tb-icon">{icon}</span><h1>{title}</h1><p>{sub}</p></div>;
+}
+function lessonOutcome(t:PersonalTemplateItem,a:AttemptRecord,lang:Lang){
+ const lesson=t.lesson;
+ if(lesson?.errorKey)return transferLabel(a.toefl?.transfer,lang);
+ if(!lesson?.phrase)return lang==='ko'?'직접 비교할 연습 답안':'Practice answer for self-review';
+ const used=phraseReused(lesson.phrase,a.userAnswer,lesson.sourceResponse);
+ return '“'+lesson.phrase+'” · '+(used?(lang==='ko'?'다른 답안에서 사용함':'Reused in a different answer'):(lang==='ko'?'새로운 사용 확인 보류':'New use unconfirmed'));
 }
 function transferLabel(status:string|undefined,lang:Lang){
  return status==='pass'?(lang==='ko'?'새 답안에서 확인됨':'Verified on a new answer'):
@@ -287,7 +328,7 @@ function LearningPatterns({attempts,lang,onPractice}:{attempts:AttemptRecord[];l
    </div>)}</div>
  </section>;
 }
-function TestRoom({session,finish,cancel,lang,coachTemplate}:{session:Session;finish:(r:Report)=>void;cancel:()=>void;lang:Lang;coachTemplate?:PersonalTemplateItem}){
+function TestRoom({session,finish,cancel,lang,coachTemplates,universal}:{universal?:string[];session:Session;finish:(r:Report)=>void;cancel:()=>void;lang:Lang;coachTemplates:PersonalTemplateItem[]}){
  const T=(ko:string,en:string)=>lang==='ko'?ko:en;
  const [idx,setIdx]=useState(0), [armed,setArmed]=useState(!session.timed), [now,setNow]=useState(Date.now);
  const [deadline,setDeadline]=useState<number|null>(null);
@@ -306,6 +347,7 @@ function TestRoom({session,finish,cancel,lang,coachTemplate}:{session:Session;fi
  const heard=useRef(new Set<string>());
  const finished=useRef(false);
  const item=session.items[idx];
+ const coachTemplate=coachTemplates.find(t=>t.lesson?.task===item.task);
  const gapGroup=session.form&&item.kind==='gap'?session.items.slice(idx).filter(x=>x.group===item.group):[];
  const inlineGap=gapGroup.length>1;
  const currentTrack=session.items.filter(i=>i.track===item.track);
@@ -356,7 +398,7 @@ function TestRoom({session,finish,cancel,lang,coachTemplate}:{session:Session;fi
      correct:status==='scored'&&evaluateItem(i,value), elapsedSec:(previous?.elapsedSec??0)+Math.max(1,Math.round((Date.now()-readyAt.current)/1000)),
      paceLimitSec:i.seconds??Math.round(SECTIONS[i.track].minutes*60/SECTIONS[i.track].count),
      userAnswer:value,correctAnswer:i.answer??'',
-     toefl:{mode:session.mode,result:status,correctionKeys:fixes.map(f=>f.key),sessionId:session.id,form:session.form,
+     toefl:{mode:session.mode,result:status,generated:i.id.startsWith('ai-')?i:undefined,correctionKeys:fixes.map(f=>f.key),sessionId:session.id,form:session.form,
        ...(template ? {transferTemplateId:template.id,transfer:template.lesson?.errorKey?checkTransfer({task:i.task,key:template.lesson.errorKey,response:value,sourceItemId:template.lesson.sourceItemId,itemId:i.id,sourceResponse:template.lesson.sourceResponse,lang}).status:'not-observed'}:{})},
    };
  }
@@ -383,7 +425,9 @@ function TestRoom({session,finish,cancel,lang,coachTemplate}:{session:Session;fi
    setIdx(next);
  }
  function begin(){
-   const m=currentTrack.length===SECTIONS[item.track].count?SECTIONS[item.track].minutes:Math.max(2,Math.ceil(SECTIONS[item.track].minutes*currentTrack.length/SECTIONS[item.track].count)+(needsAudio?1:0));
+   const m=!session.form&&item.track==='writing'
+    ?currentTrack.reduce((sum,i)=>sum+(i.kind==='essay'?(i.seconds??600)/60:0.6),0)
+    :currentTrack.length===SECTIONS[item.track].count?SECTIONS[item.track].minutes:Math.max(2,Math.ceil(SECTIONS[item.track].minutes*currentTrack.length/SECTIONS[item.track].count)+(needsAudio?1:0));
    const base=Date.now();
    readyAt.current=base;setNow(base);setDeadline(base+m*60000);setArmed(true);
  }
@@ -434,7 +478,9 @@ function TestRoom({session,finish,cancel,lang,coachTemplate}:{session:Session;fi
       </div>
      </section>}
      {mayShowQuestion&&<>
-       <h2>{inlineGap?T('문맥에 맞게 빠진 글자를 완성하세요.','Complete the missing letters in context.'):item.kind==='speech'?item.task===TASK.repeat?T('들은 문장을 그대로 말해 보세요.','Repeat the sentence as you heard it.'):strict?T('지금 질문에 말로 답하세요.','Answer the prompt now.'):item.question:item.question}</h2>
+       {item.id.startsWith('ai-')&&<span className="tb-tag">{T('AI 생성 · 별도 모델 검수','AI-generated · second model checked')}</span>}
+       {item.kind==='speech'&&!item.audio&&<span className="tb-tag">{T('텍스트 질문 · 말하기 연습','Text prompt · spoken response')}</span>}
+       <h2>{inlineGap?T('문맥에 맞게 빠진 글자를 완성하세요.','Complete the missing letters in context.'):item.kind==='speech'?item.task===TASK.repeat?T('들은 문장을 그대로 말해 보세요.','Repeat the sentence as you heard it.'):strict&&needsAudio?T('지금 질문에 말로 답하세요.','Answer the prompt now.'):item.question:item.question}</h2>
        {stageSec!==null&&<p className="tb-timehint">{T(clockLabel,'Task clock')}: {clock(stageSec)}</p>}
        {item.kind==='choice'&&<div className="tb-answers" role="group" aria-label={T('선택지','Answer choices')}>{item.choices?.map((choice,i)=><button key={choice} type="button" disabled={checked}
         aria-pressed={answer===choice} onClick={()=>put(choice)}><span>{'ABCD'[i]}</span>{choice}</button>)}</div>}
@@ -454,6 +500,7 @@ function TestRoom({session,finish,cancel,lang,coachTemplate}:{session:Session;fi
         {session.mode!=='exam'&&<label className="tb-field">{T('내가 실제로 말한 내용 (텍스트 코칭용, 선택)','Your actual words (optional, for text coaching)')}
          <textarea rows={3} value={answer} maxLength={2000} spellCheck={false} disabled={checked} onChange={e=>put(e.target.value)}/></label>}
        </>}
+       {!strict&&universal&&coachTasks.includes(item.task)&&!checked&&<details className="tb-details"><summary>{T('범용 추천 템플릿 보기','See my universal template')}</summary><pre>{universal.join('\n')}</pre></details>}
        {!strict&&coachTemplate?.lesson?.task===item.task&&!checked&&<details className="tb-details"><summary>{T('내 템플릿 보기','Show my template')}</summary><pre>{coachTemplate.text}</pre></details>}
        {checked&&<div className="tb-feedback" role="status">
          {isObjective(item)?<><strong>{evaluateItem(item,answer)?T('정답','Correct'):T('오답','Incorrect')}</strong><p>{item.evidence??item.answer}</p><p>{strategy(item.track,item.criterion)}</p>
@@ -518,8 +565,8 @@ function LocalRecorder({lang,seconds,onClip,onBusy}:{lang:Lang;seconds:number;on
 
 type DeepFinding={id:string;status:'plus'|'minus';quote:string;criterion:string;analysis:string;revision:string;nextStep:string};
 type Deep = {findings:DeepFinding[];model:string};
-function TestReport({report,back,lang,save,openTemplates,history,signedIn,onRecord,onTools,onLogGrammarMistake}:{report:Report;back:()=>void;lang:Lang;
- save:(i:Item,f?:Correction,forceText?:string,sourceResponse?:string)=>void;openTemplates:()=>void;history:AttemptRecord[];signedIn:boolean;onRecord:(r:AttemptRecord[])=>void;onTools:()=>void;onLogGrammarMistake?:(entry:GrammarMistakeEntry)=>void}){
+function TestReport({coach,report,back,lang,save,openTemplates,history,signedIn,onRecord,onTools,onLogGrammarMistake}:{coach:Coach;report:Report;back:()=>void;lang:Lang;
+ save:(i:Item,f?:Correction,forceText?:string,sourceResponse?:string)=>void;openTemplates:(task?:string,id?:string)=>void;history:AttemptRecord[];signedIn:boolean;onRecord:(r:AttemptRecord[])=>void;onTools:()=>void;onLogGrammarMistake?:(entry:GrammarMistakeEntry)=>void}){
  const T=(ko:string,en:string)=>lang==='ko'?ko:en;
  const {session,records,recordings}=report;
  const [transcriptById,setTranscriptById]=useState<Record<string,AttemptRecord>>({});
@@ -534,7 +581,7 @@ function TestReport({report,back,lang,save,openTemplates,history,signedIn,onReco
  const [benchmarkState,setBenchmarkState]=useState('');
  const [saved,setSaved]=useState('');
  const record=records.find(r=>r.id===pickId);
- const a=record?(transcriptById[record.id]??record):undefined;
+ const a=record?(history.find(r=>r.id===record.id)??transcriptById[record.id]??record):undefined;
  const item=a?match(a):undefined;
  const fixes=a&&item?.task!==TASK.repeat?languageCorrections(item?.task??TASK.email,a.userAnswer):[];
  const fix=fixes[0];
@@ -559,7 +606,7 @@ function TestReport({report,back,lang,save,openTemplates,history,signedIn,onReco
     checkTransfer({task:item.task,key:lesson.errorKey,response:confirmed,sourceItemId:lesson.sourceItemId,itemId:item.id,sourceResponse:lesson.sourceResponse,lang}).status:
     undefined;
   if(!a.toefl)return;
-  const updated:AttemptRecord={...a,userAnswer:confirmed,toefl:{...a.toefl,result:'ungraded',transcriptConfirmed:true,correctionKeys:keys,...(verdict?{transfer:verdict}:{})}};
+  const updated:AttemptRecord={...a,userAnswer:confirmed,toefl:{...a.toefl,result:'ungraded',fit:undefined,transcriptConfirmed:true,correctionKeys:keys,...(verdict?{transfer:verdict}:{})}};
   onRecord([updated]);setTranscriptById(old=>({...old,[a.id]:updated}));
  }
  async function runDeep(){
@@ -568,7 +615,7 @@ function TestReport({report,back,lang,save,openTemplates,history,signedIn,onReco
   try{
    const res=await fetch('/api/v1/toefl/deep-review',{
     method:'POST',headers:{'Content-Type':'application/json',...getBandOnAiRequestHeaders()},
-    body:JSON.stringify({itemId:item.id,answer:a.userAnswer,lang,consent:true}),signal:AbortSignal.timeout(32000),
+    body:JSON.stringify({itemId:item.id,custom:a.toefl?.generated,answer:a.userAnswer,lang,consent:true}),signal:AbortSignal.timeout(32000),
    });
    if(!res.ok)throw Error('unavailable');
    const data=await res.json() as Deep;
@@ -598,7 +645,7 @@ function TestReport({report,back,lang,save,openTemplates,history,signedIn,onReco
       <h1>{session.example?T('답안 평가 예시','Sample answer review'):T('제출 결과','Session report')}</h1>
       <p>{T('잘한 점, 보완할 점, 아직 판단할 수 없는 항목을 답안 근거로 나눴어요.','See what worked, what to improve, and what still lacks enough evidence.')}</p>
     </div><div className="tb-actions"><button className="tb-outline" onClick={back}><ChevronLeft size={15}/>{T('목록으로','Back to list')}</button>
-    {!session.example&&<button className="tb-outline" onClick={openTemplates}>{T('내 템플릿','My templates')}<ArrowRight size={15}/></button>}</div>
+    {!session.example&&<button className="tb-outline" onClick={()=>openTemplates(item?.task,a?.id)}>{T('내 템플릿','My templates')}<ArrowRight size={15}/></button>}</div>
    </div>
    {!session.example&&<div className="tb-report-summary">{[...new Set(session.items.map(i=>i.track))].map(k=>{
      const q=scored.filter(a=>a.section===k);
@@ -613,13 +660,14 @@ function TestReport({report,back,lang,save,openTemplates,history,signedIn,onReco
     {benchmarkState&&<p role="status">{benchmarkState==='saved'?T('비교 표본에 추가했어요.','Contribution saved.'):benchmarkState==='exists'?T('이 계정은 이미 참여했어요.','This account already contributed.'):benchmarkState==='busy'?T('저장 중','Saving'):T('비교 통계가 아직 연결되지 않았어요.','Benchmark service is not enabled yet.')}</p>}
    </section>}
    {media.length>0&&<div className="tb-hint" role="status">{media.length}{T('개 음원 미재생 문항은 채점에서 제외했습니다.',' audio issue(s) excluded from grading.')}</div>}
-   {session.template&&a&&<div className="tb-feedback"><b>{T('새 문제 재시험','Fresh-prompt retest')} · {transferLabel(a.toefl?.transfer,lang)}</b><p>{a.section==='speaking'?T('직접 입력한 전사의 표현만 검사합니다. 녹음 자체는 평가하지 않았습니다.','Only the typed transcript was checked, not the recording.'):T('새 과제에서 이번 교정 표현을 썼는지만 확인한 결과입니다.','This checks only the target expression in the new task.')}</p></div>}
+   {session.template&&a&&<div className="tb-feedback"><b>{T('새 문제 재시험','Fresh-prompt retest')} · {lessonOutcome(session.template,a,lang)}</b><p>{!session.template.lesson?.errorKey?T('선택한 표현의 사용 여부만 표시합니다. 문법과 발음의 정확성은 판단하지 않아요.','Checks phrase reuse only, without judging grammar or pronunciation.'):a.section==='speaking'?T('직접 입력한 전사의 표현만 검사합니다. 녹음 자체는 평가하지 않았습니다.','Only the typed transcript was checked, not the recording.'):T('새 과제에서 이번 교정 표현을 썼는지만 확인한 결과입니다.','This checks only the target expression in the new task.')}</p></div>}
    {a&&item&&<><label className="tb-field tb-reportselect">{T('답안 선택','Choose an answer')}<select value={pickId} onChange={e=>{setPickId(e.target.value);setError('');setDetailsTab('rubric')}}>{records.map((x,n)=><option value={x.id} key={x.id}>{n+1}. {SECTIONS[x.section as Track].short} · {x.taskId}{x.toefl?.result==='scored'?(x.correct?' ✓':' ×'):''}</option>)}</select></label>
    <div className="tb-review-workbench">
     <section className="tb-card"><h2>{T('과제와 내 답안','Task and answer')}</h2>
      <p className="tb-kicker">{item.task}</p>
-     {item.track!=='speaking'&&<p>{item.question}</p>}
+     {(item.track!=='speaking'||!item.audio)&&<p>{item.question}</p>}
      {item.audio&&<details className="tb-details"><summary>{T('복습용 음원과 스크립트','Review audio and transcript')}</summary><p>{item.audio.script}</p><audio controls src={audioSrc(item.audio.id)}/></details>}
+     {item.passage&&item.task===TASK.discussion&&<p className="tb-passage">{item.passage}</p>}
      {item.track==='speaking'&&a.toefl?.result!=='media-error'
       ?<ToeflSpeechEvidence key={item.id} lang={lang} recordingUrl={recordings[item.id]} transcript={a.userAnswer}
         onConfirmTranscript={confirmTranscript} allowTranscription={!session.example&&!offline}/>
@@ -631,10 +679,12 @@ function TestReport({report,back,lang,save,openTemplates,history,signedIn,onReco
       :isObjective(item)?<p>{T('정답','Expected')}: <b>{item.answer}</b></p>:repeated?<p>{T('누락·대치 단어부터 한 번 더 확인하세요.','Start by checking missing and substituted words.')}</p>:
         <p>{T('현재 확인되는 구체적 교정이 없다면, 아래 기준별 점검에서 평가 가능한 항목부터 보세요.','Start with the criterion-level evidence if no correction was confirmed.')}</p>}
      <p>{strategy(item.track,item.criterion)}</p>
-     {!session.example&&!isObjective(item)&&item.task!==TASK.repeat&&a.userAnswer.trim()&&<div className="tb-actions"><button className="tb-outline" onClick={()=>{save(item,fix,undefined,a.userAnswer);setSaved(savedToken)}}>{saved===savedToken?T('템플릿 저장됨','Template saved'):T('내 템플릿에 저장','Save to my templates')} <Check size={15}/></button></div>}
+     {!session.example&&coachTasks.includes(item.task)&&a.userAnswer.trim()&&!offline&&<FitReview coach={coach} answer={a}/>}
+     {!session.example&&!isObjective(item)&&item.task!==TASK.repeat&&a.userAnswer.trim()&&<div className="tb-actions"><button className="tb-outline" onClick={()=>{save(item,fix,undefined,a.userAnswer);setSaved(savedToken)}}>{saved===savedToken?T('템플릿 저장됨','Template saved'):T('내 템플릿에 저장','Save to my templates')} <Check size={15}/></button><button className="tb-primary" onClick={()=>openTemplates(item.task,a.id)}>{T('내 표현으로 맞춤 설계','Build from my answer')}<ArrowRight size={15}/></button></div>}
     </section>
    </div>
-   <div className="tr-tabs" role="group" aria-label={T('결과 보기 방식','Review view')}>
+   {!session.example&&coachTasks.includes(item.task)&&<UniversalCoach coach={coach}/>}
+   <div className="tr-tabs" role="group"  aria-label={T('결과 보기 방식','Review view')}>
       <button type="button" aria-pressed={detailsTab==='rubric'} onClick={()=>setDetailsTab('rubric')}>{T('평가 기준 · 근거','Rubric and evidence')}</button>
       {!session.example&&!isObjective(item)&&item.task!==TASK.repeat&&a.userAnswer.trim()&&<button type="button" aria-pressed={detailsTab==='deep'} onClick={()=>setDetailsTab('deep')}>{T('심층 AI 코칭','Deep AI coaching')}</button>}
    </div>

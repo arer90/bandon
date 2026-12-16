@@ -65,10 +65,10 @@ const OFFICIAL_PAST_LINKS: Record<
   ],
   toefl2026: [
     {
-      name: 'ETS TOEFL iBT Official Practice (2026)',
+      name: 'ETS TOEFL iBT Official Practice',
       url: 'https://www.ets.org/toefl/test-takers/ibt/prepare.html',
-      descKo: 'ETS 공식 TOEFL iBT 2026 개편 기출·연습 자료',
-      descEn: 'Official ETS TOEFL iBT 2026 preparation resources',
+      descKo: 'ETS 공식 TOEFL iBT 개편 기출·연습 자료',
+      descEn: 'Official ETS TOEFL iBT preparation resources',
     },
     {
       name: 'ETS TOEFL TestReady Portal',

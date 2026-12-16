@@ -17,14 +17,14 @@ export const VOICE_PROFILES: Record<VoiceAccent, VoiceProfile> = {
     kokoroVoice: 'af_heart',
     browserLang: 'en-US',
     label: { ko: '미국 여성 (TOEFL)', en: 'US Female (TOEFL)' },
-    examHint: 'TOEFL 2026',
+    examHint: 'TOEFL',
   },
   us_male: {
     id: 'us_male',
     kokoroVoice: 'am_michael',
     browserLang: 'en-US',
     label: { ko: '미국 남성 (교수/강의)', en: 'US Male (Professor)' },
-    examHint: 'TOEFL 2026',
+    examHint: 'TOEFL',
   },
   uk_female: {
     id: 'uk_female',

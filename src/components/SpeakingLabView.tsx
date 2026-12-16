@@ -88,7 +88,7 @@ const PROMPTS_BY_EXAM: Record<PersonalizationPolicy['exam'], SpeakingPromptItem[
   toefl2026: [
     {
       id: 'toefl_sp_1',
-      tag: 'TOEFL 2026 · Take an Interview (45s · 0s Prep)',
+      tag: 'TOEFL · Take an Interview (45s · 0s Prep)',
       accent: 'us_female',
       prepSec: 0,
       speakSec: 45,
@@ -98,7 +98,7 @@ const PROMPTS_BY_EXAM: Record<PersonalizationPolicy['exam'], SpeakingPromptItem[
     },
     {
       id: 'toefl_sp_2',
-      tag: 'TOEFL 2026 · Listen and Repeat (Shadowing · 15s)',
+      tag: 'TOEFL · Listen and Repeat (Shadowing · 15s)',
       accent: 'us_male',
       prepSec: 0,
       speakSec: 15,

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { CalendarDays, ChartNoAxesColumnIncreasing, Check, Download, LockKeyhole, ShieldCheck, Sparkles } from 'lucide-react';
-import { PASS_PLANS, type AttemptRecord, type PassPlan } from '../data/examBank';
+import { type AttemptRecord } from '../data/examBank';
 import type { Lang } from '../types/bandon';
 import {
   getBandOnPlanGrant, getSavedProSchedule, saveProSchedule, type PlanGrant,
@@ -28,37 +28,21 @@ const SUBJECT:Record<FocusArea,Localized>={
   writing:{ko:'라이팅',en:'Writing'},speaking:{ko:'스피킹',en:'Speaking'},
 };
 
-const PASS_FOCUS:Record<Exclude<PassPlan['id'],'free'>,Localized>={
-  '5d':{ko:'시험 직전, 가장 많이 틀리는 유형 3개에 집중',en:'Focus on your three most frequent mistakes before test day'},
-  '7d':{ko:'기준 점수에 못 미치는 1~2개 영역 집중 보완',en:'Focus on one or two sections below your target'},
-  '2w':{ko:'전 영역 실전 연습 또는 IELTS Writing OSR 집중',en:'Practice across sections or focus on IELTS Writing OSR'},
-  '1m':{ko:'한 시험에 집중해 기초 → 약점 보완 → 실전 연습',en:'Build fundamentals, close gaps, and practise for one exam'},
-  '3m':{ko:'장기 준비 또는 어학 시험에서 GRE로 이어지는 학습',en:'Prepare over a longer period or go from an English exam to the GRE'},
-};
-
-function DurationPassPreview({lang}:{lang:Lang}) {
+function CoachingPilot({lang}:{lang:Lang}) {
   const T=(ko:string,en:string)=>lang==='ko'?ko:en;
-  return <section className="bdp-comparison bdp-pass-section" aria-label={T('기간별 집중 패스','Intensive passes by duration')}>
+  return <section className="bdp-comparison bdp-pass-section" aria-label={T('14일 코칭 제안','14-day coaching proposal')}>
     <div className="bdp-pass-header">
-      <div>
-        <div className="bdp-overline">BANDON / INTENSIVE PASSES</div>
-        <h2>{T('기간별 집중 패스','Intensive passes by duration')}</h2>
-      </div>
+      <h2>{T('14일 Writing · Speaking 집중 코칭','14-day Writing & Speaking coaching')}</h2>
       <span className="bdp-pill">{T('요금안 · 구매 불가','Proposed · not for sale')}</span>
     </div>
-    <p>{T('기존 가격안을 기준으로 비교할 수 있어요. 패스별 기능과 이용 기간은 아직 적용되지 않으며, 결제와 자동 갱신도 지원하지 않습니다.',
-      'Compare the proposed prices. Pass-specific features, access periods, checkout, and auto-renewal are not active.')}</p>
-    <ul className="bdp-pass-list">
-      {PASS_PLANS.flatMap(pass=>pass.id==='free'?[]:[<li key={pass.id} className="bdp-pass-option">
-        <div>
-          <h3>{pass.title[lang]}</h3>
-          <p>{PASS_FOCUS[pass.id][lang]}</p>
-        </div>
-        <span className="bdp-pass-price" aria-label={T('가격안 ','Proposed price ')+pass.priceKrw}>{pass.priceKrw}</span>
-      </li>])}
-    </ul>
-    <p className="bdp-muted">{T('위의 Free/Pro 기능표는 지금 쓸 수 있는 기능을 비교합니다. 아래 가격안과는 별개예요.',
-      'The Free/Pro table above shows available features. It is separate from the proposed pass prices.')}</p>
+    <div className="bdp-pass-option">
+      <div><h3>{T('제안 구성 · 심층 첨삭 10회 + 중간·최종 점검 2회','Proposed · 10 deep reviews + 2 progress checks')}</h3>
+        <p>{T('답안에 맞춰 템플릿을 고치고, 새로운 문제에서 반복 오류가 줄었는지 점검한 뒤 시험 직전 연습 목록을 제공합니다.',
+        'Refine your templates, check recurring errors on fresh prompts and get a final practice list.')}</p></div>
+      <span className="bdp-pass-price">₩29,000</span>
+    </div>
+    <p className="bdp-muted">{T('1회 결제 기준 하루 약 2,071원 · 자동 갱신 없음. 기획 중인 상품으로 현재 Pro 권한에 포함되지 않습니다.',
+      'About ₩2,071 per day, one payment without renewal. This proposal is separate from current Pro access.')}</p>
   </section>;
 }
 
@@ -126,7 +110,7 @@ export function ToeflPlans({lang,isSignedIn,onAccount,attempts=[],compact=false}
   return <div className={'bdp'+(compact?' bdp-compact':'')}>
     {!compact&&<div className="bdp-intro">
       <div>
-        <div className="bdp-overline">BANDON / TOEFL 2026</div>
+        <div className="bdp-overline">BANDON / TOEFL</div>
         <h1>{T('무료 · Pro 요금제','Free and Pro')}</h1>
         <p>{T('시험·진단은 무료로. 더 긴 복습 일정과 기록은 Pro에서 관리해요.','Take tests and get diagnostics for free. Use Pro for longer schedules and records.')}</p>
       </div>
@@ -135,15 +119,15 @@ export function ToeflPlans({lang,isSignedIn,onAccount,attempts=[],compact=false}
     <div className="bdp-cards">
       <section className="bdp-card">
         <div className="bdp-card-tag">FREE{grant?.state==='free'||!isSignedIn?' · '+T('사용 중','CURRENT'):''}</div>
-        <h2>{T('시험과 기본 코칭','Tests and core feedback')}</h2>
-        <p>{T('채점 기준, 정답 근거, 강점과 보완점을 누구나 확인할 수 있어요. 결제나 로그인 없이도 시작하세요.','Anyone can see rubrics, evidence, strengths, and gaps. No payment or sign-in is required to start.')}</p>
+        <h2>{T('₩0 · 문제 풀이부터 재시험까지','₩0 · Practice through retest')}</h2>
+        <p>{T('로그인 없이 모의 A/B, 맞춤 템플릿, 무힌트 재시험을 이용하세요. 기록은 최근 7일까지 내보낼 수 있어요.','Two mocks, custom templates, hint-free retests and 7-day exports. No sign-in required.')}</p>
         {!compact&&<button type="button" className="bdp-button" onClick={onAccount}>
           {isSignedIn?T('내 계정','My account'):T('로그인 · 계정 연동','Sign in or link account')}
         </button>}
       </section>
       <section className="bdp-card bdp-pro">
         <div className="bdp-card-tag"><Sparkles size={15}/> PRO{paid?' · '+T('사용 중','CURRENT'):''}</div>
-        <h2>{T('반복 학습 관리','Plan repeat practice')}</h2>
+        <h2>{T('7일 일정과 90일 기록 · 테스트 전용','7-day planner & 90-day records · Test access')}</h2>
         <p>{T('한 주 복습을 묶고 90일 기록을 내보내세요. Pro 기능은 권한이 있는 계정에서 사용할 수 있어요.','Plan a week of review and export 90 days of activity. Pro tools require an account with verified access.')}</p>
         {paid?<div className="bdp-card-note">{T('권한 만료','Access expires')}: {new Date(grant.validUntil).toLocaleDateString(lang==='ko'?'ko-KR':'en-US')}</div>
           :!compact&&<button type="button" className="bdp-button" aria-expanded={preview} onClick={()=>setPreview(v=>!v)}>
@@ -151,8 +135,9 @@ export function ToeflPlans({lang,isSignedIn,onAccount,attempts=[],compact=false}
           </button>}
       </section>
     </div>
+    <CoachingPilot lang={lang}/>
     <section className="bdp-comparison">
-      <h2>{T('기능별 차이','Compare features')}</h2>
+      <h2>{T('현재 이용 가능한 기능','Available today')}</h2>
       <table>
         <thead><tr><th scope="col">{T('기능','Feature')}</th><th scope="col">Free</th><th scope="col">Pro</th></tr></thead>
         <tbody>{FEATURES.map((feature,index)=><tr key={feature.title.en} className={index>=4?'bdp-difference':undefined}>
@@ -162,7 +147,7 @@ export function ToeflPlans({lang,isSignedIn,onAccount,attempts=[],compact=false}
       </table>
       <p className="bdp-muted">{T('심층 AI는 이 요금제와 별개로, AI가 연결된 배포에서만 작동해요. 로컬 미리보기는 계정 권한을 바꾸지 않습니다.','Deep AI is independent of the plan here and requires a connected model. A local preview never changes your account access.')}</p>
     </section>
-    <DurationPassPreview lang={lang}/>
+
     {!compact&&<div className="bdp-utilities">
       <section className="bdp-card bdp-tool">
         <h2><CalendarDays size={18}/>{T('맞춤 복습 일정','Review calendar')}</h2>

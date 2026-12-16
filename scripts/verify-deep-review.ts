@@ -17,7 +17,10 @@ globalThis.fetch=async(input,init)=>{
  const material=JSON.parse(request.messages[1].content);
  assert.equal(material.task,'Write an Email');
  assert.match(material.assignment,/studio coordinator/);
- const value={findings:[
+ const value=material.preferences?{
+   quote:responseFixture==='match'?'I need an extension':'unrelated',
+   why:'명확한 목적',frame:'I need an extension for [project].',drill:'Add a deadline.'
+ }:{findings:[
     {criterionId:'register',status:'plus',quote:responseFixture==='match'?'I need an extension':'invented quote',analysis:'요청 표현이 있습니다.',revision:'',nextStep:'공손한 질문으로 한 번 더 표현해보세요.'},
     {criterionId:'delivery',status:'minus',quote:'I need an extension',analysis:'This acoustic claim must not pass.',revision:'x',nextStep:'x'}
  ]};
@@ -36,7 +39,13 @@ try{
  assert.equal(body.findings.length,1,'A text provider may not assert an audio-only finding');
  assert.equal(body.findings[0].quote,'I need an extension');
  assert.equal(body.findings[0].status,'plus');
+ const draft={...base,mode:'template',preferences:'문법: 조건절'};
+ assert.equal((await ask(draft)).status,400);
+ const generated=await ask({...draft,consent:true});
+ assert.equal(generated.status,200);
+ assert.match((await generated.json()).frame,/\[project\]/);
  responseFixture='bad';
+ assert.equal((await ask({...draft,consent:true})).status,503);
  const invalid=await ask({...base,consent:true});
  assert.equal(invalid.status,503);
  console.log('PASS: deep review consent; task-specific input; matched quote returned; fabricated quote blocked (mock provider).');

@@ -47,6 +47,7 @@ import { MicroSprintModal } from './components/MicroSprintModal';
 import { getAiRuntimePrefs, setAiRuntimePrefs } from './engines/aiRuntimePrefs';
 import { mergeBandOnStudyState } from './engines/studyStateMerge';
 import { ExamCriteriaGuide } from './components/ExamCriteriaGuide';
+import { FloatingTutorWidget } from './components/FloatingTutorWidget';
 import type { GrammarMistakeEntry } from './engines/grammarMistakeLog';
 import {
   getSupabaseClient,
@@ -355,6 +356,7 @@ export default function App() {
         FOCUS_KEY,
         TEMPLATES_KEY,
         'bandon-toefl-favorites',
+        'bandon-universal-v1',
         SPOKEN_KEY,
         POLICY_KEY,
         MEMORY_KEY,
@@ -461,6 +463,7 @@ export default function App() {
             )}
             {examSelected && !focusMode && (
               <select
+                aria-label={lang==='ko'?'시험 변경':'Switch exam'}
                 value={policy.exam}
                 onChange={(e) => {
                   setPolicy((prev) => ({ ...prev, exam: e.target.value as ExamTrack }));
@@ -472,7 +475,7 @@ export default function App() {
                 className="rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-stone-900 hover:border-stone-300"
               >
                 <option value="ielts">IELTS</option>
-                <option value="toefl2026">TOEFL 2026</option>
+                <option value="toefl2026">TOEFL</option>
                 <option value="gre">GRE</option>
               </select>
             )}
@@ -582,7 +585,7 @@ export default function App() {
                 title={lang === 'ko' ? 'Free 및 Pro 요금제 비교' : 'Compare Free & Pro plans'}
               >
                 <Crown className="h-3.5 w-3.5 text-stone-400"/>
-                {lang==='ko'?'요금제':'Plans'}
+                <span className="max-sm:sr-only">{lang==='ko'?'요금제':'Plans'}</span>
               </button>
             )}
 
@@ -601,7 +604,7 @@ export default function App() {
                 title={lang === 'ko' ? '계정 동기화 · 백업' : 'Account & Backup'}
               >
                 <UserIcon className="h-3.5 w-3.5" />
-                {cloudUser ? cloudUser.email?.split('@')[0] : lang === 'ko' ? '로그인 / 계정' : 'Sign in / Account'}
+                <span className="max-sm:sr-only">{cloudUser ? cloudUser.email?.split('@')[0] : lang === 'ko' ? '로그인 / 계정' : 'Sign in / Account'}</span>
               </button>
             )}
 
@@ -776,13 +779,15 @@ export default function App() {
               }}
             />
           ) : isToefl && !(activeTab==='prescription'&&useLegacyClinic) ? (
-            <ToeflStudio tab={activeTab} navigationVersion={navigationVersion} lang={lang} attempts={attempts} templates={personalTemplates}
+            <ToeflStudio onFit={(source,fit)=>setAttempts(prev=>prev.map(a=>a.id===source.id&&a.userAnswer===source.userAnswer&&a.toefl?
+                {...a,toefl:{...a.toefl,fit}}:a))} tab={activeTab} navigationVersion={navigationVersion} lang={lang} attempts={attempts} templates={personalTemplates}
               initialSection={practiceTargetSection as Track|undefined} onTab={navigateTo}
               onRecord={appendAttempts} onTemplate={t=>setPersonalTemplates(prev=>[t,...prev.filter(existing=>existing.id!==t.id)])}
               onDeleteTemplate={handleDeleteTemplate} onFocus={setToeflFocus}
               onAccount={openAccount} isSignedIn={Boolean(cloudUser)}
               onTools={()=>{setAuthModalTab('ai_engine');setAuthModalOpen(true)}}
               onExamChange={()=>setExamSelected(false)} onLegacyClinic={()=>setUseLegacyClinic(true)}
+              grammarMistakes={grammarMistakes.filter((m) => m.exam === 'toefl2026')}
               onLogGrammarMistake={handleLogGrammarMistake}/>
           ) : activeTab === 'board' ? (
             <section className="space-y-6">
@@ -794,6 +799,7 @@ export default function App() {
                 policy={policy}
                 focusSections={focusSections}
                 attempts={attempts}
+                grammarMistakes={grammarMistakes.filter((m) => m.exam === policy.exam)}
                 selectedModel={selectedModel}
                 onUpdatePolicy={(patch) => setPolicy((prev) => ({ ...prev, ...patch }))}
                 onUpdateFocusSections={setFocusSections}
@@ -870,7 +876,7 @@ export default function App() {
       <footer className="mt-8 border-t border-stone-200 bg-white py-3.5 pb-20 md:pb-3.5">
         <div className="mx-auto max-w-7xl space-y-1 px-4 text-center text-[11px] text-stone-500">
           <div className="font-semibold text-stone-700">
-            BandOn · TOEFL 2026 · IELTS · GRE
+            BandOn · TOEFL · IELTS · GRE
           </div>
           <div>{lang==='ko'?'BandOn 연습은 ETS 공식 점수가 아닙니다. AI에 답안을 보내기 전에 처리 방식을 안내합니다.':'BandOn practice is not an ETS score. AI processing is disclosed before sending your answer.'}</div>
         </div>
@@ -918,6 +924,30 @@ export default function App() {
         onImportBackup={handleImportLocalBackup}
         onUserChanged={(u) => setCloudUser(u)}
         onAiPrefsChanged={() => setAiPrefsTick((t) => t + 1)}
+      />
+
+      {/* Bottom-Right Floating AI Tutor · Tech-Tree · Daily Routine · AS Widget (Auto-hidden during timed exams!) */}
+      <FloatingTutorWidget
+        lang={lang}
+        exam={policy.exam}
+        hidden={!examSelected || toeflFocus || focusMode || runningDiagnostic}
+        attempts={attempts}
+        grammarMistakes={grammarMistakes.filter((m) => m.exam === policy.exam)}
+        memory={memory}
+        onSelectNode={(node) => {
+          if (node.section === 'grammar') {
+            setUseLegacyClinic(true);
+            setActiveTab('prescription');
+            return;
+          }
+          setPracticeTargetSection(node.section);
+          navigateTo('practice');
+        }}
+        onJumpTab={(t) => {
+          if (t === 'prescription' && isToefl) setUseLegacyClinic(true);
+          navigateTo(t);
+        }}
+        onReportFlag={(flag) => setFlags((prev) => [flag, ...prev])}
       />
 
       {/* Santa-Style 3-Minute IRT Adaptive Micro-Sprint Modal */}

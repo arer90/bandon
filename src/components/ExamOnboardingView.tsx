@@ -35,9 +35,9 @@ const EXAM_OPTIONS: {
   },
   {
     id: 'toefl2026',
-    title: 'TOEFL iBT (2026 개편)',
-    subtitleKo: '2026년 1월 개편 신유형(Complete the Words · Daily Life · Build a Sentence) 완벽 대응',
-    subtitleEn: 'Full coverage of Jan 2026 adaptive format & new writing/speaking tasks',
+    title: 'TOEFL iBT',
+    subtitleKo: '고정형 모의 A/B · 내 답안으로 만드는 말하기·쓰기 템플릿',
+    subtitleEn: 'Two fixed practice tests and speaking and writing templates based on your answers',
     sectionsKo: 'Reading (30m) · Listening (29m) · Writing (23m) · Speaking (8m)',
     sectionsEn: 'Reading (30m) · Listening (29m) · Writing (23m) · Speaking (8m)',
     scale: 'Band 1–6 / 0–120',

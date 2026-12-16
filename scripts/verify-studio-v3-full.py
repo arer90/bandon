@@ -11,7 +11,7 @@ with sync_playwright() as p:
  q.on('pageerror',lambda e:errors.append(str(e)))
  q.goto(base,wait_until='domcontentloaded')
  def b(s):return q.get_by_role('button',name=s,exact=True).first
- q.get_by_role('button',name=re.compile(r'TOEFL iBT \(2026 개편\)')).first.click()
+ q.get_by_role('button',name=re.compile(r'TOEFL iBT')).first.click()
  b('개인 보드로 바로 들어가기').click(); b('모의고사').click()
  q.locator('.tb-form-choice').filter(has_text='정규 모의 B').click()
  b('120문항 모의 시작').click()

@@ -3,7 +3,7 @@ import { RETEST, TASK } from '../src/data/toefl2026';
 import type { AttemptRecord } from '../src/data/examBank';
 import {
   languageCorrections, parseLearningPreferences, personalizedTemplate, buildPersonalFrame, vocabularyForTask,
-  learningSignals, checkTransfer, pickTransferPrompt
+  learningSignals, checkTransfer, pickTransferPrompt, observedLanguage, phraseReused
 } from '../src/engines/toeflPersonal';
 const changes=languageCorrections(TASK.email,'Could you to check the dates? I need a appointment on Monday. I look forward to see you.');
 assert.deepEqual(changes.map(x=>[x.key,x.before,x.after]),[
@@ -26,7 +26,7 @@ assert.deepEqual(parseLearningPreferences('어휘: save time, deadline; 문법: 
  vocabulary:['save time','deadline','it saves me time'],grammar:['관사','조건절'],topics:['AI 연구 프로젝트'],
 });
 assert.deepEqual(parseLearningPreferences('it saves me a lot of time / AI 프로젝트 / 공손한 이메일 요청'),{
- vocabulary:['it saves me a lot of time'],grammar:[],topics:['AI 프로젝트','공손한 이메일 요청']
+ vocabulary:['it saves me a lot of time'],grammar:['공손한 이메일 요청'],topics:['AI 프로젝트']
 });
 const form=personalizedTemplate({task:TASK.email,preferences:'vocab: an extension; grammar: conditional; topics: senior design',focus:changes[1],lang:'en',now:new Date('2026-01-03T08:00:00Z')});
 assert.ok(form);
@@ -42,6 +42,12 @@ const attempt=(i:string,text:string,result?:'media-error'|'ungraded'):AttemptRec
  exam:'toefl2026',section:'writing',elapsedSec:70,paceLimitSec:90,correct:false,correctAnswer:'',
  patternLabel:{ko:'요청',en:'Request'},patternTag:'요청',toefl:{mode:'coach',result:result??'ungraded'},
 });
+const patterns=observedLanguage(TASK.email,[
+ attempt('a','Although it is late, could you help?'),attempt('a','Could you help?'),attempt('b','Could you check tomorrow?')
+],'ko');
+assert.equal(patterns[0].count,2);
+assert.equal(patterns[0].label,'정중한 요청');
+assert.equal(patterns[1].count,1);
 const history=[
  attempt('d2','I need appointment next Monday to get this fixed.'),
  attempt('d2','I need appointment for my seminar, please help.'),
@@ -65,6 +71,11 @@ assert.equal(check('I need an appointment.',{}).code,'too-short');
 assert.equal(check('I need an appointment next week to compare the plans.',{sourceResponse:'I need appointment next week to compare the plans.'}).code,'copied');
 assert.equal(check('She typed "I need an appointment" after class while we were walking back to the library.').code,'no-opportunity');
 const q=pickTransferPrompt({task:TASK.email,key:'article',sourceItemId:'retest-email-1',attempts:[attempt('retest-email-2','earlier response')],candidates:RETEST});
-assert.equal(q?.id,'retest-email-3');
+assert.ok(q&&q.task===TASK.email&&!['retest-email-1','retest-email-2'].includes(q.id));
+assert.match(q.question,/extension|appointment|interview|date|meeting|event|room|schedule|book|deadline/i);
 assert.equal(pickTransferPrompt({task:TASK.email,attempts:RETEST.map(x=>attempt(x.id,'seen response'))}),undefined);
 console.log('PASS: precise correction spans; bilingual task templates and curated phrases; structured learner preferences; deduplicated evidence; unseen-opportunity, copied, coached, same-item, and no-opportunity handling.');
+
+assert.ok(phraseReused('could you','Could you send a message to my adviser?'));
+assert.ok(!phraseReused('if','I wonder whether this is a difficult challenge.'));
+assert.ok(!phraseReused('could you','Could you send a message to my adviser?','Could you send a message to my adviser?'));

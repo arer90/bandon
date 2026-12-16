@@ -18,7 +18,7 @@ export const BANDON_MCP_TOOLS: McpToolDef[] = [
   {
     name: 'bandon_get_study_calendar',
     description:
-      'Generate a personalized D-Day exam study calendar (TOEFL 2026 / IELTS / GRE) with structured schedule context and .ics export link.',
+      'Generate a personalized D-Day exam study calendar (TOEFL / IELTS / GRE) with structured schedule context and .ics export link.',
     inputSchema: {
       type: 'object',
       properties: {

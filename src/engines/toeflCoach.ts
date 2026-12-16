@@ -49,8 +49,15 @@ export function measure(history:AttemptRecord[]){
 export function practiceBank(track:Track,task:string,history:AttemptRecord[],limit:number,criterion?:string){
  const seen=new Set(history.filter(a=>a.toefl).map(a=>a.itemId));
  const complete=[...FORM_B_PRACTICE,...PRACTICE_A].filter(i=>i.track===track&&(!task||i.task===task)&&(!criterion||i.criterion===criterion));
- const orderedGroups=[...new Set(complete.map(i=>i.group))].sort((a,b)=>Number(complete.some(i=>i.group===a&&seen.has(i.id)))-Number(complete.some(i=>i.group===b&&seen.has(i.id))));
- return orderedGroups.flatMap(g=>complete.filter(i=>i.group===g)).slice(0,limit);
+ // Shuffle shared passages and audio as units. Finish unseen questions in
+ // partially attempted groups before recycling any completed questions.
+ const groups=[...new Set(complete.map(i=>i.group))];
+ for(let end=groups.length-1;end>0;end--){
+   const pick=Math.floor(Math.random()*(end+1));
+   [groups[pick],groups[end]]=[groups[end],groups[pick]];
+ }
+ const ordered=groups.flatMap(group=>complete.filter(i=>i.group===group));
+ return [...ordered.filter(i=>!seen.has(i.id)),...ordered.filter(i=>seen.has(i.id))].slice(0,limit);
 }
 export function strategy(track:Track,criterion:string){
  const map:Record<string,string>={'어형·철자':'빈칸 앞 품사 단서를 표시하고 어근과 접미사를 확인하세요.','추론':'선지를 보기 전에 지문의 근거 한 문장을 찾고, 단정이 과한 선지는 지우세요.','세부':'질문의 수치·인물·시간을 표시하고 근거가 정확히 일치하는지 확인하세요.','행동':'누가 무엇을 언제까지 하는지 한 줄씩 기록하세요.','응답 적절성':'질문이 요청·제안·사과 중 무엇인지 먼저 판단한 뒤 직접 답하는 선지를 고르세요.','문장 구조':'주어와 동사를 먼저 찾고 수식어와 절을 붙이세요.','누락·대치·순서':'긴 문장을 의미 단위로 나눠 듣고, 관사와 전치사까지 같은 순서로 반복하세요.'};

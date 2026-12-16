@@ -526,7 +526,7 @@ export const PART_STRATEGY_TIPS: StrategyTipItem[] = [
     title: { ko: '45초 만능 P-E-R-C 말하기 공식', en: '45-Second P-E-R-C Frame' },
     formula: 'Point(5s) → Example(20s) → Result(12s) → Close(8s)',
     summary: {
-      ko: 'TOEFL 2026 인터뷰(준비시간 0초)에서는 결론 1문장 후 곧바로 내 익숙한 경험 1개로 들어가 수치 결과로 닫아야 2초 이상 침묵을 막습니다.',
+      ko: 'TOEFL 인터뷰(준비시간 0초)에서는 결론 1문장 후 곧바로 내 익숙한 경험 1개로 들어가 수치 결과로 닫아야 2초 이상 침묵을 막습니다.',
       en: 'With 0s prep, state your Point in 5s, jump into a familiar personal Example, and close with a measurable Result.',
     },
   },

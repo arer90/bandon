@@ -199,7 +199,7 @@ export type LearningPreferences = {
 };
 const emptyPreferences=():LearningPreferences=>({vocabulary:[],grammar:[],topics:[]});
 const MAX_LIST=8;
-const grammarWords=/관사|접속사|조건절|가정법|도치|비교급|관계절|분사|수일치|전치사|병렬|시제|동명사|가산명사|불가산|문장 구조|subjunctive|relative clause|conditional|past tense|articles?|agreement|modals?|parallel|comparative|connectors?|preposition|noncount|gerund|subordinate/i;
+const grammarWords=/공손|정중|양보|대조|조동사|although|관사|접속사|조건절|가정법|도치|비교급|관계절|분사|수일치|전치사|병렬|시제|동명사|가산명사|불가산|문장 구조|subjunctive|relative clause|conditional|past tense|articles?|agreement|modals?|parallel|comparative|connectors?|preposition|noncount|gerund|subordinate/i;
 const specialPhrases=/^(?:i\s|could you|would you|one of|a lot of|for example|it depends on|it saves|in my experience|compared to|one reason|while |this matters because)/i;
 function normalizeFragment(raw:string){
  return raw.replace(/[\u0000-\u001F\u007F<>]/g,' ').trim().replace(/^[\s“”"「」]+|[\s“”"「」]+$/g,'').replace(/\s+/g,' ').slice(0,110);
@@ -323,7 +323,7 @@ const GRAMMAR:readonly GrammarChoice[]=[
  {match:/접속|대조|양보|contrast|concession|although|connector/i, slots:['engage','context','reason'], example:'Although [real limit or opposing idea], [your main point].', explanation:b('실제 예외나 반대 이유가 있을 때 비교 내용을 구체화해요.','Use only if you can name a meaningful limitation or opposing reason.')},
  {match:/비교|comparative|prefer/i, slots:['answer','engage','reason'], example:'I prefer [activity in -ing form] to [comparable activity in -ing form] because [specific reason].', explanation:b('선호형 질문에서만 두 선택의 형식을 맞춰요.','Use for a preference question; make both choices parallel.')},
  {match:/관계절|관계대명사|relative clause/i, slots:['example','context','support'], example:'[Specific person/thing] who/that [relevant detail] [main action].', explanation:b('수식이 누구·무엇을 가리키는지 분명히 하세요.','Use a modifier that clearly identifies the noun it describes.')},
- {match:/정중|조동사|polite|modals?|request/i, slots:['request','purpose'], example:'Would you be able to [specific action] by [date]? ', explanation:b('이메일 요청의 사람·행동·기한 중 필요한 항목을 채우세요.','Specify the recipient’s action and a deadline if needed.')},
+ {match:/공손|정중|조동사|polite|modals?|request/i, slots:['request','purpose'], example:'Would you be able to [specific action] by [date]? ', explanation:b('이메일 요청의 사람·행동·기한 중 필요한 항목을 채우세요.','Specify the recipient’s action and a deadline if needed.')},
 ];
 const PHRASE_SLOT:Record<string,string>={[TASK.interview]:'reason',[TASK.email]:'request',[TASK.discussion]:'support'};
 const TOPIC_SLOT:Record<string,string>={[TASK.interview]:'example',[TASK.email]:'context',[TASK.discussion]:'support'};
@@ -462,9 +462,41 @@ export function pickTransferPrompt(options:{
  if(key){
    const rule=byKey.get(key);
    if(rule){
-     const specific=available.find(x=>rule.promptCue.test(x.question));
-     if(specific)return specific;
+     const specific=available.filter(x=>rule.promptCue.test(x.question));
+     if(specific.length)return specific[Math.floor(Math.random()*specific.length)];
    }
  }
- return available[0];
+ return available[Math.floor(Math.random()*available.length)];
+}
+
+// Observations are suggestions, never inferred consent or a proficiency grade.
+export function observedLanguage(task:string, history:readonly AttemptRecord[], lang:Lang) {
+ const distinct=new Map<string,string>();
+ for(const a of history){
+  if(a.exam!=='toefl2026'||a.taskId!==task||a.toefl?.result!=='ungraded'||!a.userAnswer.trim()||distinct.has(a.itemId))continue;
+  distinct.set(a.itemId,withoutQuotedText(a.userAnswer));
+  if(distinct.size===20)break;
+ }
+ const patterns:[RegExp,string,string,string][]=[
+  [/\b(?:although|even though)\b/i,'양보절','concession','Although [limit], [main point].'],
+  [/\bif\b/i,'조건절','conditional','If [condition], [outcome].'],
+  [/\b(?:would|could) you\b/i,'정중한 요청','polite request','Could you [action] by [time]?'],
+  [/\bI prefer\b/i,'비교','comparative','I prefer [option] to [alternative].'],
+  [/\bbecause\b/i,'이유절','reason clause','[My choice] because [specific reason].'],
+  [/\bwhen I\b/i,'시간절','time clause','When I [action], [result].'],
+  [/\b(?:in my experience|for instance|for example)\b/i,'사례 제시','example','For example, [event] led to [outcome].'],
+ ];
+ return patterns.flatMap(([pattern,ko,en,frame])=>{
+  const hits=[...distinct.values()].map(answer=>answer.match(pattern)?.[0]).filter((x):x is string=>!!x);
+  return hits.length?[{label:lang==='ko'?ko:en,phrase:hits[0],count:hits.length,frame}]:[];
+ }).sort((a,b)=>b.count-a.count);
+}
+
+// This is only an occurrence check. Never convert it to a grammar pass.
+export function phraseReused(phrase:string, response:string, source?:string){
+ const clean=withoutQuotedText(response);
+ const words=tokenList(clean);
+ const target=tokenList(phrase);
+ if(!target.length||words.length<6||(source&&sameContext(source,clean)))return false;
+ return (' '+words.join(' ')+' ').includes(' '+target.join(' ')+' ');
 }

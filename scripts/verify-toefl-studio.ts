@@ -36,3 +36,14 @@ assert.ok(retest);
 assert.notEqual(nextFresh(TASK.interview,[rec(retest.id,true)])?.id,retest.id);
 assert.equal(practiceBank('listening',TASK.notice,[],5).length,5);
 console.log('PASS: 120 unique questions, 12 task types, provisioned audio cues, no word-count grades, recency and mode separation, targeted correction and transfer.');
+
+for(const [task,n] of [[TASK.interview,38],[TASK.email,18],[TASK.discussion,18]] as const){
+ const track=task===TASK.interview?'speaking':'writing';
+ const pool=practiceBank(track,task,[],100);
+ assert.equal(pool.length,n);
+ assert.equal(new Set(pool.map(i=>i.id)).size,n);
+ assert.equal(new Set(pool.map(i=>i.passage??i.question)).size,n);
+ assert.ok(pool.every(i=>!RETEST.some(r=>r.id===i.id)));
+ const attempted=pool.slice(1).map(i=>rec(i.id,true));
+ assert.equal(practiceBank(track,task,attempted,1)[0].id,pool[0].id);
+}

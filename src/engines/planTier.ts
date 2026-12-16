@@ -71,8 +71,8 @@ export function getRemainingFreeAiCalls(tier: PlanTier): number | 'unlimited' {
 
 export const PLAN_FEATURE_COMPARISON = [
   {
-    featureKo: '3개 시험 통합 (TOEFL 2026 · IELTS · GRE)',
-    featureEn: 'All 3 Exams (TOEFL 2026 · IELTS · GRE)',
+    featureKo: '3개 시험 통합 (TOEFL · IELTS · GRE)',
+    featureEn: 'All 3 Exams (TOEFL · IELTS · GRE)',
     freeKo: '무제한',
     freeEn: 'Unlimited',
     proKo: '무제한',

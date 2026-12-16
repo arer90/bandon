@@ -22,7 +22,7 @@ const TOEFL_THEMES = [
   ['Set 07 · 해양 순환 · 언어 습득론', 'Set 07 · Ocean Currents & Language Acquisition'],
   ['Set 08 · 인공지능 윤리 · 행동경제학', 'Set 08 · AI Governance & Behavioral Economics'],
   ['Set 09 · 극지 생태 · 보존 미술사', 'Set 09 · Polar Ecology & Art Conservation'],
-  ['Set 10 · 실전 최종 점검 (2026 적응형)', 'Set 10 · Final Adaptive Readiness Simulation'],
+  ['Set 10 · 실전 최종 점검 (적응형)', 'Set 10 · Final Adaptive Readiness Simulation'],
 ] as const;
 
 const IELTS_THEMES = [
