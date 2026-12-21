@@ -235,6 +235,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         const authHeaders = {
           'Content-Type': 'application/json',
           'X-BandOn-Session-Token': tok,
+          ...getBandOnAiRequestHeaders(),
         };
         await fetch(`/api/v1/sessions/${sid}/steer`, {
           method: 'POST',
@@ -244,7 +245,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         const tr = await fetch(`/api/v1/sessions/${sid}/turns`, {
           method: 'POST',
           headers: authHeaders,
-          body: JSON.stringify({ message: text }),
+          body: JSON.stringify({
+            message: text,
+            model: selectedModel,
+            learnerContext: {
+              lang,
+              grammarMistakes: grammarMistakes
+                .slice(0, 3)
+                .map((g) => `${g.original} -> ${g.corrected}`),
+              attemptCount: attempts.filter((a) => a.exam === exam).length,
+            },
+          }),
         });
         if (tr.ok) {
           const tj = (await tr.json()) as { output?: { reply?: string }; reply?: string };

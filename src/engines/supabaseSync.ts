@@ -6,6 +6,7 @@ import { createClient, type SupabaseClient, type User } from '@supabase/supabase
 import type { HermesMemoryState, PersonalizationPolicy } from '../types/bandon';
 import type { AttemptRecord, ExamSection } from '../data/examBank';
 import type { PersonalTemplateItem, SpokenAttemptLog } from './personalCoachTools';
+import type { GrammarMistakeEntry } from './grammarMistakeLog';
 import { FOCUS_AREAS, MINUTES_OPTIONS, validIsoDate, type ReviewSchedule } from './toeflPlanAccess';
 
 export interface BandOnCloudPayload {
@@ -16,6 +17,7 @@ export interface BandOnCloudPayload {
   memory: HermesMemoryState;
   personalTemplates: PersonalTemplateItem[];
   spokenLogs: SpokenAttemptLog[];
+  grammarMistakes?: GrammarMistakeEntry[];
 }
 
 const SUPABASE_URL = (import.meta.env?.VITE_SUPABASE_URL ?? '').trim();
@@ -126,14 +128,19 @@ export async function pullCloudUserState(userId: string): Promise<BandOnCloudPay
     .maybeSingle();
   if (error) throw error;
   if (!data) return null;
+  const rawMemory = (data.fsrs_memory_json ?? {}) as HermesMemoryState & {
+    grammarMistakes?: GrammarMistakeEntry[];
+  };
+  const { grammarMistakes, ...cleanMemory } = rawMemory;
   return {
     exam: (data.exam as PersonalizationPolicy['exam']) ?? 'ielts',
     policy: data.policy_json as PersonalizationPolicy,
     focusSections: (data.focus_sections as ExamSection[]) ?? [],
     attempts: (data.attempts_json as AttemptRecord[]) ?? [],
-    memory: data.fsrs_memory_json as HermesMemoryState,
+    memory: cleanMemory as HermesMemoryState,
     personalTemplates: (data.templates_json as PersonalTemplateItem[]) ?? [],
     spokenLogs: (data.spoken_logs_json as SpokenAttemptLog[]) ?? [],
+    grammarMistakes: Array.isArray(grammarMistakes) ? grammarMistakes : [],
   };
 }
 
@@ -151,7 +158,10 @@ export async function pushCloudUserState(
       policy_json: payload.policy,
       focus_sections: payload.focusSections,
       attempts_json: payload.attempts,
-      fsrs_memory_json: payload.memory,
+      fsrs_memory_json: {
+        ...payload.memory,
+        grammarMistakes: payload.grammarMistakes ?? [],
+      },
       templates_json: payload.personalTemplates,
       spoken_logs_json: payload.spokenLogs,
       last_study_date: todayIso,

@@ -45,6 +45,7 @@ import type { StudioTab } from './components/ToeflStudio';
 import type { Track } from './data/toefl2026';
 import { MicroSprintModal } from './components/MicroSprintModal';
 import { getAiRuntimePrefs, setAiRuntimePrefs } from './engines/aiRuntimePrefs';
+import { syncAttemptsIntoHermes, transferHermesStateToGRE } from './engines/hermesAgent';
 import { mergeBandOnStudyState } from './engines/studyStateMerge';
 import { ExamCriteriaGuide } from './components/ExamCriteriaGuide';
 import { FloatingTutorWidget } from './components/FloatingTutorWidget';
@@ -181,10 +182,11 @@ export default function App() {
     setSyncStatus(lang==='ko'?'동기화 중…':'Syncing…');
     try{
       const remote=await pullCloudUserState(targetUser.id);
-      const merged=mergeBandOnStudyState(remote,{exam:policy.exam,policy,focusSections,attempts,memory,personalTemplates,spokenLogs});
+      const merged=mergeBandOnStudyState(remote,{exam:policy.exam,policy,focusSections,attempts,memory,personalTemplates,spokenLogs,grammarMistakes});
       const res=await pushCloudUserState(targetUser.id,merged);
       if(!res.ok)throw Error('sync failed');
       setAttempts(merged.attempts);setPersonalTemplates(merged.personalTemplates);setSpokenLogs(merged.spokenLogs);setMemory(merged.memory);
+      if (merged.grammarMistakes) setGrammarMistakes(merged.grammarMistakes);
       setSyncStatus(lang==='ko'?'계정과 브라우저 기록 병합 완료':'Account and browser records merged');
     }catch{
       setSyncStatus(lang==='ko'?'동기화 실패 · 브라우저 기록은 그대로입니다.':'Sync failed; browser records were not changed.');
@@ -192,11 +194,20 @@ export default function App() {
   };
 
   const handleExportLocalBackup = () => {
+    let toeflFavorites = '';
+    let universalCoachRaw: unknown = null;
+    try {
+      toeflFavorites = window.localStorage.getItem('bandon-toefl-favorites') ?? '';
+      const rawU = window.localStorage.getItem('bandon-universal-v1');
+      universalCoachRaw = rawU ? JSON.parse(rawU) : null;
+    } catch {
+      // ignore storage read errors
+    }
     const blob = new Blob(
       [
         JSON.stringify(
           {
-            version: 3,
+            version: 4,
             exportedAt: new Date().toISOString(),
             policy,
             focusSections,
@@ -204,6 +215,9 @@ export default function App() {
             memory,
             personalTemplates,
             spokenLogs,
+            grammarMistakes,
+            toeflFavorites,
+            universalCoach: universalCoachRaw,
           },
           null,
           2
@@ -228,6 +242,9 @@ export default function App() {
         memory?: HermesMemoryState;
         personalTemplates?: PersonalTemplateItem[];
         spokenLogs?: SpokenAttemptLog[];
+        grammarMistakes?: GrammarMistakeEntry[];
+        toeflFavorites?: string;
+        universalCoach?: unknown;
       };
       if (parsed.policy) setPolicy(parsed.policy);
       if (Array.isArray(parsed.focusSections)) setFocusSections(parsed.focusSections);
@@ -235,6 +252,17 @@ export default function App() {
       if (parsed.memory?.fsrsDeck) setMemory(parsed.memory);
       if (Array.isArray(parsed.personalTemplates)) setPersonalTemplates(parsed.personalTemplates);
       if (Array.isArray(parsed.spokenLogs)) setSpokenLogs(parsed.spokenLogs);
+      if (Array.isArray(parsed.grammarMistakes)) setGrammarMistakes(parsed.grammarMistakes);
+      try {
+        if (typeof parsed.toeflFavorites === 'string') {
+          window.localStorage.setItem('bandon-toefl-favorites', parsed.toeflFavorites);
+        }
+        if (parsed.universalCoach && typeof parsed.universalCoach === 'object') {
+          window.localStorage.setItem('bandon-universal-v1', JSON.stringify(parsed.universalCoach));
+        }
+      } catch {
+        // ignore storage errors
+      }
       setAuthModalOpen(false);
     } catch {
       // ignore invalid JSON
@@ -256,6 +284,9 @@ export default function App() {
 
   const appendAttempts = (newRecords: AttemptRecord[]) => {
     setAttempts((prev) => {const keys=new Set(newRecords.map(r=>r.id));return [...newRecords, ...prev.filter(r=>!keys.has(r.id))];});
+    if (newRecords.length > 0) {
+      setMemory((prev) => syncAttemptsIntoHermes(prev, newRecords, policy.masteryStreakTarget));
+    }
   };
 
   const handleAddWordToFsrs = (card: FSRSCard) => {
@@ -330,6 +361,9 @@ export default function App() {
     chosenFocus: ExamSection[]
   ) => {
     setPolicy((prev) => ({ ...prev, exam }));
+    if (exam === 'gre' && attempts.some((a) => a.exam === 'toefl2026' || a.exam === 'ielts')) {
+      setMemory((prev) => transferHermesStateToGRE(prev));
+    }
     setFocusSections(chosenFocus);
     setExamSelected(true);
     try {
@@ -466,7 +500,14 @@ export default function App() {
                 aria-label={lang==='ko'?'시험 변경':'Switch exam'}
                 value={policy.exam}
                 onChange={(e) => {
-                  setPolicy((prev) => ({ ...prev, exam: e.target.value as ExamTrack }));
+                  const nextExam = e.target.value as ExamTrack;
+                  setPolicy((prev) => ({ ...prev, exam: nextExam }));
+                  if (
+                    nextExam === 'gre' &&
+                    (policy.exam !== 'gre' || attempts.some((a) => a.exam === 'toefl2026' || a.exam === 'ielts'))
+                  ) {
+                    setMemory((prev) => transferHermesStateToGRE(prev));
+                  }
                   setActiveTab('board');
                   setUseLegacyClinic(false);
                   setFocusSections([]);

@@ -5,7 +5,10 @@ import type {
   HermesSkill,
   PersonalizationPolicy,
   RoadmapId,
+  SkillSplit,
+  WeaknessNode,
 } from '../types/bandon';
+import type { AttemptRecord } from '../data/examBank';
 
 export type FSRSRating = 'again' | 'hard' | 'good' | 'easy';
 
@@ -202,4 +205,75 @@ export function transferHermesStateToGRE(memory: HermesMemoryState): HermesMemor
     crossExamTransferred: true,
     distilledSkills: [carriedSkill, ...memory.distilledSkills],
   };
+}
+
+function mapAttemptSectionToHermesSkill(section: string): keyof SkillSplit {
+  if (section === 'listening') return 'listening';
+  if (section === 'writing' || section === 'awa') return 'writing';
+  if (section === 'speaking') return 'speaking';
+  if (section === 'quant') return 'quant';
+  return 'reading';
+}
+
+/**
+ * Live Personalization Loop: folds newly completed scored/diagnostic/practice attempts
+ * into HermesMemoryState, updating error rates, latency bottlenecks, mastery streaks,
+ * and auto-distilling personal micro-skills upon hitting masteryStreakTarget.
+ */
+export function syncAttemptsIntoHermes(
+  memory: HermesMemoryState,
+  records: AttemptRecord[],
+  masteryTarget = 3
+): HermesMemoryState {
+  let next = memory;
+  for (const rec of records) {
+    if (rec.toefl && rec.toefl.result !== 'scored') continue;
+    if (!rec.patternTag) continue;
+
+    const skillKey = mapAttemptSectionToHermesSkill(rec.section);
+    const slug = rec.patternTag.toLowerCase().replace(/[^a-z0-9가-힣]+/g, '_').slice(0, 28);
+    const autoId = `w_auto_${rec.exam}_${skillKey}_${slug}`;
+    const overPace = rec.paceLimitSec > 0 && rec.elapsedSec > rec.paceLimitSec * 1.1;
+    const cause = overPace ? 'Time' : 'Trap';
+
+    const existing = next.weaknesses.find(
+      (w) =>
+        w.id === autoId ||
+        (w.exam === rec.exam &&
+          w.skill === skillKey &&
+          (w.label.en.toLowerCase().includes(rec.patternTag.toLowerCase()) ||
+            w.label.ko.includes(rec.patternLabel?.ko ?? rec.patternTag)))
+    );
+
+    if (existing) {
+      next = recordDrillOutcomeInHermes(
+        next,
+        existing.id,
+        rec.correct,
+        rec.elapsedSec,
+        cause,
+        masteryTarget
+      ).memory;
+    } else if (!rec.correct || overPace) {
+      const created: WeaknessNode = {
+        id: autoId,
+        exam: rec.exam,
+        skill: skillKey,
+        label: {
+          ko: `${rec.exam.toUpperCase()} ${rec.section.toUpperCase()}: ${rec.patternLabel?.ko ?? rec.patternTag}`,
+          en: `${rec.exam.toUpperCase()} ${rec.section.toUpperCase()}: ${rec.patternLabel?.en ?? rec.patternTag}`,
+        },
+        errorRate: rec.correct ? 38 : 68,
+        avgLatencySec: Math.max(1, rec.elapsedSec),
+        streak: rec.correct ? 1 : 0,
+        mastered: false,
+        topCause: cause,
+      };
+      next = {
+        ...next,
+        weaknesses: [created, ...next.weaknesses].slice(0, 24),
+      };
+    }
+  }
+  return next;
 }

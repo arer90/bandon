@@ -19,6 +19,7 @@ import type {
   Lang,
 } from '../types/bandon';
 import type { GrammarMistakeEntry } from '../engines/grammarMistakeLog';
+import { getBandOnAiRequestHeaders } from '../engines/aiRuntimePrefs';
 import {
   buildDailyMissions,
   buildSkillTechTree,
@@ -110,14 +111,39 @@ export const FloatingTutorWidget: React.FC<FloatingTutorWidgetProps> = ({
         }
       }
       if (sid && tok) {
+        const weakVocab = memory.fsrsDeck
+          .filter((c) => c.reps === 0 || c.stabilityDays <= 1.5 || c.difficulty >= 7)
+          .slice(0, 5)
+          .map((c) => c.word);
         const tr = await fetch(`/api/v1/sessions/${sid}/turns`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             'X-BandOn-Session-Token': tok,
+            ...getBandOnAiRequestHeaders(),
           },
           body: JSON.stringify({
-            message: `[${exam.toUpperCase()} DELAY: ${topDelay?.labelEn ?? 'none'}] ${q}`,
+            message: q,
+            learnerContext: {
+              lang,
+              delayNodes: tree.priorityDelays
+                .slice(0, 4)
+                .map((n) => `${lang === 'ko' ? n.labelKo : n.labelEn}${n.pct !== null ? ` (${n.pct}%)` : ''}`),
+              passNodes: tree.passNodes,
+              stuckReasons: tree.priorityDelays
+                .map((n) => (lang === 'ko' ? n.stuckReasonKo : n.stuckReasonEn))
+                .filter((s): s is string => Boolean(s))
+                .slice(0, 3),
+              grammarMistakes: grammarMistakes
+                .slice(0, 3)
+                .map((g) => `${g.original} -> ${g.corrected}`),
+              weakVocab,
+              distilledSkills: memory.distilledSkills
+                .slice(0, 3)
+                .map((s) => (lang === 'ko' ? s.name.ko : s.name.en)),
+              crossExamTransferred: memory.crossExamTransferred,
+              attemptCount: attempts.filter((a) => a.exam === exam).length,
+            },
           }),
         });
         if (tr.ok) {
@@ -311,6 +337,34 @@ export const FloatingTutorWidget: React.FC<FloatingTutorWidgetProps> = ({
                     </div>
                   )}
                 </div>
+
+                {/* Hermes Cognitive Memory: Auto-Learned Skills & Cross-Exam Transfer */}
+                {memory.distilledSkills.length > 0 && (
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3">
+                    <div className="mb-1.5 flex items-center justify-between">
+                      <strong className="text-[11px] text-emerald-950">
+                        {lang === 'ko'
+                          ? `에이전트 습득 개인 스킬 (${memory.distilledSkills.length})`
+                          : `Auto-Distilled Skills (${memory.distilledSkills.length})`}
+                      </strong>
+                      {memory.crossExamTransferred && (
+                        <span className="rounded bg-emerald-100 px-1.5 py-0.5 font-mono text-[9px] font-bold text-emerald-900">
+                          GRE SYNC
+                        </span>
+                      )}
+                    </div>
+                    <div className="space-y-1">
+                      {memory.distilledSkills.slice(0, 2).map((sk) => (
+                        <div key={sk.id} className="text-[10px] leading-snug text-stone-700">
+                          <span className="font-semibold text-stone-900">
+                            {lang === 'ko' ? sk.name.ko : sk.name.en}
+                          </span>{' '}
+                          — {lang === 'ko' ? sk.distilledRule.ko : sk.distilledRule.en}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 

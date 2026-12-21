@@ -108,6 +108,25 @@ export function ToeflStudio(props:Props){
  }
  function finish(result:Report){
   window.scrollTo(0,0);onRecord(result.records);
+  if(props.onLogGrammarMistake){
+   for(const rec of result.records){
+    if(rec.toefl?.result==='ungraded'&&rec.userAnswer.trim()&&rec.taskId!==TASK.repeat){
+     const fixes=languageCorrections(rec.taskId??TASK.email,rec.userAnswer);
+     for(const fix of fixes){
+      props.onLogGrammarMistake({
+       id:`toefl_fix_${rec.id}_${fix.key}`,
+       exam:'toefl2026',
+       skill:rec.section==='speaking'?'speaking':'writing',
+       category:classifyGrammarCategory(`${fix.key} ${fix.reason}`),
+       original:fix.before,
+       corrected:fix.after,
+       reason:fix.reason,
+       createdAt:new Date().toISOString(),
+      });
+     }
+    }
+   }
+  }
   setSession(null);
   setReport(result);
  }
