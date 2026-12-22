@@ -551,8 +551,8 @@ export const ExamSectionPracticeView: React.FC<ExamSectionPracticeViewProps> = (
               <div className="flex items-center justify-between gap-2 text-xs">
                 <strong className="text-stone-900">
                   {lang === 'ko'
-                    ? `${activeSection.toUpperCase()} 전 유형 통합 (${sectionQuestionItems.length}문항)`
-                    : `All ${activeSection.toUpperCase()} Types (${sectionQuestionItems.length}Q)`}
+                    ? `${activeSection.toUpperCase()} 전 유형 통합 (${sectionQuestionItems.length + matchingGenerated.length}문항)`
+                    : `All ${activeSection.toUpperCase()} Types (${sectionQuestionItems.length + matchingGenerated.length}Q)`}
                 </strong>
                 <span className="font-mono text-[11px] font-bold text-[#1B365D]">
                   {getTaskProgress(ALL_SECTION_TASK_ID).pct}%
@@ -575,6 +575,13 @@ export const ExamSectionPracticeView: React.FC<ExamSectionPracticeViewProps> = (
           {sectionTasks.map((task) => {
             const selected = task.id === activeTask?.id;
             const prog = getTaskProgress(task.id);
+            const rawTitle = pick(lang, task.title);
+            const displayTitle =
+              task.kind === 'questions' && matchingGenerated.length > 0
+                ? rawTitle
+                    .replace(/\((\d+)문항\)/, (_m, n) => `(${Number(n) + matchingGenerated.length}문항)`)
+                    .replace(/\((\d+)\s*Q\)/i, (_m, n) => `(${Number(n) + matchingGenerated.length}Q)`)
+                : rawTitle;
             return (
               <button
                 key={task.id}
@@ -590,7 +597,7 @@ export const ExamSectionPracticeView: React.FC<ExamSectionPracticeViewProps> = (
                 }`}
               >
                 <div className="flex items-center justify-between gap-2 text-xs">
-                  <strong className="text-stone-900">{pick(lang, task.title)}</strong>
+                  <strong className="text-stone-900">{displayTitle}</strong>
                   {task.kind === 'questions' && (
                     <span className="font-mono text-[11px] font-bold text-[#1B365D]">
                       {prog.pct}%

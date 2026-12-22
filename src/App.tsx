@@ -88,6 +88,12 @@ const POLICY_KEY = 'bandon_policy_v3';
 const MEMORY_KEY = 'bandon_memory_v3';
 const GRAMMAR_MISTAKES_KEY = 'bandon_grammar_mistakes_v1';
 
+const FRESH_LEARNER_MEMORY: HermesMemoryState = {
+  ...INITIAL_HERMES_MEMORY,
+  weaknesses: [],
+  distilledSkills: [],
+};
+
 export default function App() {
   const [lang, setLang] = useState<Lang>('ko');
   const [fontScale, setFontScale] = useState<number>(1);
@@ -147,7 +153,7 @@ export default function App() {
   const isToefl = policy.exam === 'toefl2026';
   const [memory, setMemory] = usePersistentState<HermesMemoryState>(
     MEMORY_KEY,
-    INITIAL_HERMES_MEMORY
+    FRESH_LEARNER_MEMORY
   );
   const [gatewayConfig] = useState<GatewayConfig>(DEFAULT_GATEWAY_CONFIG);
   const [, setTraces] = useState<GatewayTraceEvent[]>([]);
@@ -405,7 +411,7 @@ export default function App() {
     setSpokenLogs([]);
     setGrammarMistakes([]);
     setPolicy(DEFAULT_POLICY);
-    setMemory(INITIAL_HERMES_MEMORY);
+    setMemory(FRESH_LEARNER_MEMORY);
     setRunningDiagnostic(false);
     setActiveTab('board');
     setExamSelected(false);

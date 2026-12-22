@@ -2475,12 +2475,25 @@ Return ONLY valid JSON:
       modelAlias: model,
       systemPrompt: sysPrompt,
       userPrompt,
-      maxTokens: 900,
-      temperature: 0.45,
+      maxTokens: 1600,
+      temperature: 0.4,
     });
     if (cloud.ok && cloud.parsed) {
       validItem = validateGrammarMcq(cloud.parsed);
       if (validItem) modelUsed = cloud.modelId;
+    }
+  }
+  if (!validItem && model !== 'gpt-oss:20b') {
+    const deepRetry = await callCloudFreeLlmJson({
+      modelAlias: 'gpt-oss:20b',
+      systemPrompt: sysPrompt,
+      userPrompt,
+      maxTokens: 1600,
+      temperature: 0.3,
+    });
+    if (deepRetry.ok && deepRetry.parsed) {
+      validItem = validateGrammarMcq(deepRetry.parsed);
+      if (validItem) modelUsed = deepRetry.modelId;
     }
   }
 

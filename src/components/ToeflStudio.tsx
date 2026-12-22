@@ -74,6 +74,8 @@ export function ToeflStudio(props:Props){
  const [editId,setEditId]=useState<string>();
  const [editText,setEditText]=useState('');
  const [offset,setOffset]=useState(0);
+ const [aiMiniMockBusy,setAiMiniMockBusy]=useState(false);
+ const [aiMiniMockError,setAiMiniMockError]=useState<string|null>(null);
  const pool=useMemo(()=>practiceBank(section,task,attempts,Infinity,criteria),[section,task,attempts,criteria,props.navigationVersion]);
  const seenIds=new Set(attempts.filter(a=>a.toefl).map(a=>a.itemId));
  const unseen=pool.filter(i=>!seenIds.has(i.id));
@@ -105,6 +107,54 @@ export function ToeflStudio(props:Props){
  function start(items:Item[],m:Mode,title:string,timed=false,template?:PersonalTemplateItem,sessionForm?:'a'|'b'){
   if(items.length===0) return;
   window.scrollTo(0,0);setReport(null);setSession({id:newSessionId(),items,mode:m,title,timed,template,form:sessionForm});
+ }
+ async function startAiMiniMock(){
+  if(aiMiniMockBusy)return;
+  setAiMiniMockBusy(true);setAiMiniMockError(null);
+  try{
+   const weakTopics=[...new Set([
+    ...attempts.filter(a=>a.exam==='toefl2026'&&!a.correct).map(a=>a.patternTag).filter(Boolean),
+    ...(props.grammarMistakes??[]).filter(g=>g.exam==='toefl2026').map(g=>g.category),
+   ])].slice(0,5);
+   const r=await fetch('/api/v1/open-content/generate-mock-set',{
+    method:'POST',
+    headers:{'Content-Type':'application/json',...getBandOnAiRequestHeaders()},
+    body:JSON.stringify({exam:'toefl2026',lang,weakTopics}),
+   });
+   if(!r.ok)throw Error(`HTTP ${r.status}`);
+   const j=await r.json() as {
+    ok?:boolean;setTitle?:string;
+    questions?:{id:string;section:string;title?:string;passage?:string;audioScript?:string;question?:string;choices?:{key:string;text:string}[];correctAnswer?:string;explanation?:{ko?:string;en?:string};paceSec?:number}[];
+   };
+   const rawQs=j.questions??[];
+   if(!rawQs.length)throw Error('Empty mock set');
+   const mapped:Item[]=rawQs.map((q,idx)=>{
+    const track:Track=q.section==='listening'?'listening':q.section==='writing'?'writing':q.section==='speaking'?'speaking':'reading';
+    const isMcq=Array.isArray(q.choices)&&q.choices.length>=2;
+    const taskName=track==='reading'?TASK.read:track==='listening'?TASK.talk:track==='writing'?TASK.discussion:TASK.interview;
+    const ansText=isMcq?(q.choices!.find(c=>c.key===q.correctAnswer)?.text??q.choices![0].text):undefined;
+    return {
+     id:`ai-mock-${Date.now()}-${idx}`,
+     group:`ai-mock-${idx}`,
+     title:q.title??taskName,
+     task:taskName,
+     track,
+     kind:isMcq?'choice':track==='speaking'?'speech':'essay',
+     criterion:'AI Targeted Mini Mock',
+     seconds:q.paceSec??(track==='writing'?300:track==='speaking'?45:75),
+     passage:q.audioScript?`[Listening Script]\n${q.audioScript}`:q.passage,
+     question:q.question??q.passage??'Respond clearly with specific support.',
+     choices:isMcq?q.choices!.map(c=>c.text):undefined,
+     answer:ansText,
+     evidence:lang==='en'?q.explanation?.en:q.explanation?.ko,
+    };
+   });
+   start(mapped,'coach',j.setTitle?`AI 미니 모의 · ${j.setTitle}`:T('AI 약점 미니 모의 (RC·LC·WR·SP)','AI Targeted Mini Mock (4 Skills)'),false);
+  }catch{
+   setAiMiniMockError(T('AI 미니 모의 생성에 실패했습니다. 잠시 후 다시 시도해 주세요.','Could not generate AI mini mock right now. Please try again.'));
+  }finally{
+   setAiMiniMockBusy(false);
+  }
  }
  function finish(result:Report){
   window.scrollTo(0,0);onRecord(result.records);
@@ -254,6 +304,19 @@ export function ToeflStudio(props:Props){
      <h2>{T('정규 모의 ','Full-Length Form ')}{formName}</h2><p>{T('RC → LC → WR → SP · 120문항 · 영역 합계 90분','RC → LC → WR → SP · 120 items · 90 timed minutes')}</p>
      <button className="tb-primary" disabled={!formItems.length} onClick={()=>start(formItems,'exam',T('정규 모의 ','Form ')+formName,true,undefined,form)}>{T('120문항 모의 시작','Start 120-item mock')}<ArrowRight size={17}/></button>
    </div><div className="tb-mock-meta">{ORDER.map(k=><div key={k}><b>{SECTIONS[k].short}</b><span>{SECTIONS[k].count} {T('문항','items')}</span><small>{SECTIONS[k].minutes}{T('분',' min')}</small></div>)}</div></section>
+   <section className="tb-card">
+    <div className="tb-between">
+     <div>
+      <p className="tb-kicker">{T('AI 약점 맞춤 · 4영역 · Blind-Solve 검수','AI TARGETED · 4 SKILLS · BLIND-SOLVE VERIFIED')}</p>
+      <h3>{T('AI 약점 미니 모의 (RC · LC · WR · SP)','AI Targeted Mini Mock (RC · LC · WR · SP)')}</h3>
+      <p>{T('내 최근 오답과 문법 약점을 바탕으로 4영역 각 1문항씩 실시간 생성·검수해 바로 풀어봅니다.','Generates and cross-verifies 1 fresh item per skill tailored to your recent mistakes.')}</p>
+     </div>
+     <button className="tb-primary" disabled={aiMiniMockBusy} onClick={()=>void startAiMiniMock()}>
+      <Sparkles size={15}/> {aiMiniMockBusy?T('AI 4영역 생성·검수 중…','Generating 4 skills…'):T('AI 미니 모의 생성','Generate AI Mini Mock')}
+     </button>
+    </div>
+    {aiMiniMockError&&<p className="tb-stat-note">{aiMiniMockError}</p>}
+   </section>
    <div className="tb-caption"><h2>{T('섹션 모의','Section mocks')}</h2><span className="tb-tag">{T('현재 선택한 세트의 문항','Items from the selected form')}</span></div>
    <div className="tb-grid four">{ORDER.map(k=>{const I=icons[k];return <section className="tb-card" key={k}><span className="tb-icon"><I size={18}/></span><h3>{tn(k)}</h3><p>{SECTIONS[k].count}{T('문항 · ',' items · ')}{SECTIONS[k].minutes}{T('분',' min')}</p>
     <button className="tb-outline" onClick={()=>start(formItems.filter(i=>i.track===k),'exam',tn(k)+' · '+T('섹션 모의','Section mock'),true,undefined,form)}>{T('섹션 시작','Start section')}<ArrowRight size={15}/></button></section>})}</div>

@@ -31,8 +31,13 @@ export default defineConfig({
         entryFileNames: 'assets/app-[hash].js',
         chunkFileNames: 'assets/c-[hash].js',
         assetFileNames: 'assets/a-[hash][extname]',
-        manualChunks: {
-          vendor: ['react', 'react-dom', 'lucide-react'],
+        manualChunks(id) {
+          if (id.includes('node_modules/@supabase')) return 'supabase';
+          if (id.includes('node_modules/lucide-react')) return 'icons';
+          if (id.includes('node_modules/react') || id.includes('node_modules/react-dom')) return 'vendor';
+          if (id.includes('src/data/toeflFormB') || id.includes('src/data/toefl2026')) return 'toefl-bank';
+          if (id.includes('src/data/examBank') || id.includes('src/data/vocabBank')) return 'exam-bank';
+          return undefined;
         },
       },
     },
