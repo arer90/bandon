@@ -489,6 +489,19 @@ function TestRoom({session,finish,cancel,lang,coachTemplates,universal}:{univers
   };
  },[item.audio?.id]);
  useEffect(()=>{
+  if(!armed||!item.audio||heard.current.has(item.audio.id))return;
+  if(item.audio.id.startsWith('live-tts-')&&!liveAudioUrl)return;
+  const el=ref.current;
+  if(!el)return;
+  const timer=window.setTimeout(()=>{
+   el.currentTime=0;
+   el.play().catch((failure)=>{
+    if(failure?.name==='NotAllowedError')setReplayPrompt(true);
+   });
+  },180);
+  return()=>window.clearTimeout(timer);
+ },[armed,item.audio?.id,liveAudioUrl]);
+ useEffect(()=>{
    if(!armed||!session.timed||item.track!=='writing') {setPhaseDeadline(null);return}
    const seconds=item.kind==='essay'?item.seconds??600:360;
    setPhaseDeadline(Date.now()+seconds*1000);
