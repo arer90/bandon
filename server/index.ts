@@ -258,6 +258,7 @@ app.post('/api/v1/tts/speak', async (req, res) => {
   const cached = ttsAudioCache.get(cacheKey);
   if (cached) {
     res.setHeader('Content-Type', cached.contentType);
+    res.setHeader('Cache-Control', 'private, max-age=3600');
     res.setHeader('X-TTS-Engine', 'neural-cache-hit');
     res.send(cached.buf);
     return;
@@ -410,6 +411,7 @@ app.post('/api/v1/tts/speak', async (req, res) => {
       }
       ttsAudioCache.set(cacheKey, { buf: mp3Buf, contentType: 'audio/mpeg' });
       res.setHeader('Content-Type', 'audio/mpeg');
+      res.setHeader('Cache-Control', 'private, max-age=3600');
       res.setHeader(
         'X-TTS-Engine',
         speakerMatches.length >= 2 ? 'msedge-neural-dialogue' : `msedge-neural:${edgeVoice}`

@@ -455,7 +455,7 @@ function TestRoom({session,finish,cancel,lang,coachTemplates,universal}:{univers
   return()=>window.clearInterval(timer);
  },[]);
  useEffect(()=>()=>{if(!handedOff.current)Object.values(clips.current).forEach(URL.revokeObjectURL)},[]);
- useEffect(()=>{readyAt.current=Date.now();setChecked(false);setTokenIds([]);setRecording(false)},[item.id]);
+ useEffect(()=>{readyAt.current=Date.now();setChecked(false);setTokenIds([]);setRecording(false);return()=>{if(ref.current){ref.current.pause();ref.current.currentTime=0;}}},[item.id]);
  useEffect(()=>{
   setAudioState(item.audio&&heard.current.has(item.audio.id)?'heard':'loading');
   setReplayPrompt(false);
