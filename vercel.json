@@ -13,7 +13,7 @@
     { "source": "/api/(.*)", "destination": "/api" },
     { "source": "/mcp", "destination": "/api" },
     { "source": "/mcp/(.*)", "destination": "/api" },
-    { "source": "/((?!api/|mcp|audio/|assets/|\\.well-known/|favicon).*)", "destination": "/index.html" }
+    { "source": "/((?!api/|mcp|audio/|assets/|demo/|demo\\.html|\\.well-known/|favicon).*)", "destination": "/index.html" }
   ],
   "headers": [
     {

@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>BandOn · 72초 실전 데모 영상</title>
+    <style>
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: #0f172a;
+        color: #f8fafc;
+        font-family: -apple-system, BlinkMacSystemFont, "Pretendard", "Segoe UI", sans-serif;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 24px 16px;
+      }
+      .wrap {
+        width: 100%;
+        max-width: 980px;
+      }
+      .head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 14px;
+      }
+      h1 {
+        margin: 0;
+        font-size: 18px;
+        font-weight: 700;
+      }
+      .sub {
+        margin: 4px 0 0;
+        font-size: 13px;
+        color: #94a3b8;
+      }
+      .actions {
+        display: flex;
+        gap: 8px;
+      }
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        padding: 8px 14px;
+        border-radius: 8px;
+        font-size: 13px;
+        font-weight: 600;
+        text-decoration: none;
+        transition: opacity 0.15s ease;
+      }
+      .btn:hover { opacity: 0.9; }
+      .btn-primary { background: #10b981; color: #052e16; }
+      .btn-outline { border: 1px solid #334155; color: #e2e8f0; background: #1e293b; }
+      .player {
+        width: 100%;
+        border-radius: 14px;
+        overflow: hidden;
+        background: #000;
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+        border: 1px solid #1e293b;
+      }
+      video {
+        display: block;
+        width: 100%;
+        height: auto;
+        max-height: 75vh;
+        background: #000;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="wrap">
+      <header class="head">
+        <div>
+          <h1>BandOn — TOEFL · IELTS · GRE 1:1 AI 코치 실전 데모 (72초)</h1>
+          <p class="sub">초기환경(0건) → 15분 실전 진단 → LC/SP 뉴럴 음원 → WR 원문 인용 심층 AI → 개인화 템플릿 → 스킬 테크트리 &amp; AI 튜터</p>
+        </div>
+        <div class="actions">
+          <a class="btn btn-primary" href="/">라이브 앱 바로 체험 →</a>
+          <a class="btn btn-outline" href="https://github.com/arer90/bandon" target="_blank" rel="noreferrer">GitHub ↗</a>
+        </div>
+      </header>
+      <div class="player">
+        <video controls playsinline preload="metadata" poster="/demo/01_onboarding.png">
+          <source src="/demo/BandOn_Full_Demo.mp4" type="video/mp4" />
+          브라우저가 HTML5 비디오 재생을 지원하지 않습니다.
+        </video>
+      </div>
+    </main>
+  </body>
+</html>
