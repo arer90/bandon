@@ -2155,15 +2155,22 @@ app.post('/api/v1/open-content/recommend-vocab', async (req, res) => {
     return;
   }
 
-  const sysPrompt = `You are a ${exam.toUpperCase()} Lexical Resource coach. Recommend 5 high-frequency, high-scoring (CEFR C1/C2) exam vocabulary words that directly boost exam scores (Band 8.0+ / TOEFL 5.5+ / GRE 160+).
-Return ONLY valid JSON:
-{"items":[{"word":"...","ipa":"/..../","bandBoostLabel":"TOEFL 5.5+ / C1","replacesBasic":"basic word it upgrades","meaningKo":"concise Korean meaning","meaningEn":"concise English meaning","collocations":["collocation 1","collocation 2"],"exampleSentence":"natural 1-sentence academic example","frequencyTier":"Top-1% High Frequency"}]}
-Provide exactly 5 distinct, high-impact words tailored to the learner's weak topics and basic words.`;
+  const targetBandLabel =
+    exam === 'ielts'
+      ? 'IELTS Band 8.0+ / C1–C2'
+      : exam === 'gre'
+        ? 'GRE Verbal 162+ / C2'
+        : 'TOEFL 5.5+ / C1–C2';
 
-  const userPrompt = `Exam: ${exam.toUpperCase()}.
+  const sysPrompt = `You are a ${exam.toUpperCase()} Lexical Resource coach. Recommend EXACTLY 5 high-frequency, high-scoring (strictly CEFR C1/C2 — NEVER B1/B2 words like crucial, effective, adverse, challenge, important, good, bad) exam vocabulary words that directly boost ${exam.toUpperCase()} scores (${targetBandLabel}).
+Return ONLY valid JSON:
+{"items":[{"word":"pivotal","ipa":"/ˈpɪv.ə.təl/","bandBoostLabel":"${targetBandLabel}","replacesBasic":"very important","meaningKo":"중추적인, 결정적인","meaningEn":"of decisive importance","collocations":["play a pivotal role","pivotal shift"],"exampleSentence":"Transparent peer review plays a pivotal role in verifying empirical claims.","frequencyTier":"Top-1% High Frequency"}]}
+Provide EXACTLY 5 distinct C1/C2 academic words tailored to ${exam.toUpperCase()}.`;
+
+  const userPrompt = `Exam: ${exam.toUpperCase()} (bandBoostLabel MUST use "${targetBandLabel}").
 Learner's weak/missed topics: ${weakTopics.length ? weakTopics.join(', ') : 'academic science, urban policy, education, environment'}.
 Overused basic words detected in learner's Writing/Speaking: ${basicWordsUsed.length ? basicWordsUsed.join(', ') : 'important, good, bad, problem, help, big'}.
-Recommend 5 fresh high-scoring C1/C2 exam vocabulary upgrades in strict JSON.`;
+Recommend EXACTLY 5 fresh C1/C2 exam vocabulary upgrades (e.g., ameliorate, corroborate, ubiquitous, intractable, deleterious, pragmatic, substantiate, exacerbate) in strict JSON.`;
 
   let items: typeof HIGH_SCORING_VOCAB_FALLBACK.toefl2026 = [];
   let modelUsed = 'high-scoring-vocab-verified';
@@ -2177,7 +2184,7 @@ Recommend 5 fresh high-scoring C1/C2 exam vocabulary upgrades in strict JSON.`;
       .map((x) => ({
         word: String(x.word ?? '').trim(),
         ipa: String(x.ipa ?? '').trim() || `/${String(x.word ?? '').toLowerCase()}/`,
-        bandBoostLabel: String(x.bandBoostLabel ?? `${exam.toUpperCase()} C1/C2`).trim(),
+        bandBoostLabel: targetBandLabel,
         replacesBasic: String(x.replacesBasic ?? 'basic expression').trim(),
         meaningKo: String(x.meaningKo ?? '').trim(),
         meaningEn: String(x.meaningEn ?? '').trim(),
@@ -2187,7 +2194,7 @@ Recommend 5 fresh high-scoring C1/C2 exam vocabulary upgrades in strict JSON.`;
         exampleSentence: String(x.exampleSentence ?? '').trim(),
         frequencyTier: String(x.frequencyTier ?? 'High-Scoring Academic').trim(),
       }))
-      .filter((x) => x.word.length >= 3 && (x.meaningKo.length >= 2 || x.meaningEn.length >= 4))
+      .filter((x) => x.word.length >= 4 && (x.meaningKo.length >= 2 || x.meaningEn.length >= 4))
       .slice(0, 5);
   };
 
@@ -2238,8 +2245,16 @@ Recommend 5 fresh high-scoring C1/C2 exam vocabulary upgrades in strict JSON.`;
     }
   }
 
-  if (items.length === 0) {
-    items = HIGH_SCORING_VOCAB_FALLBACK[exam] ?? HIGH_SCORING_VOCAB_FALLBACK.toefl2026;
+  if (items.length < 5) {
+    const pool = HIGH_SCORING_VOCAB_FALLBACK[exam] ?? HIGH_SCORING_VOCAB_FALLBACK.toefl2026;
+    const seen = new Set(items.map((x) => x.word.toLowerCase()));
+    for (const fb of pool) {
+      if (items.length >= 5) break;
+      if (!seen.has(fb.word.toLowerCase())) {
+        items.push({ ...fb, bandBoostLabel: targetBandLabel });
+        seen.add(fb.word.toLowerCase());
+      }
+    }
   }
 
   res.json({
@@ -2395,7 +2410,40 @@ Return ONLY valid JSON:
 {"title":"Grammar Drill","passage":"Academic English sentence with a single blank _______ (at least 45 characters)","question":"Select the grammatically accurate option to complete the sentence.","choices":[{"key":"A","text":"..."},{"key":"B","text":"..."},{"key":"C","text":"..."},{"key":"D","text":"..."}],"correctAnswer":"A","evidenceSpan":"key grammar trigger phrase","explanationKo":"1-2 sentence Korean grammar rule explanation","explanationEn":"1-2 sentence English grammar explanation"}`;
   const userPrompt = `Create 1 brand-new academic exam grammar question testing: "${categoryLabel}" (${category}). Ensure exactly ONE choice is grammatically valid.`;
 
-  let validItem: ReturnType<typeof validateGeneratedMcq> = null;
+  const validateGrammarMcq = (candidate: unknown) => {
+    if (!candidate || typeof candidate !== 'object') return null;
+    const obj = candidate as Record<string, unknown>;
+    const passage = String(obj.passage ?? obj.sentence ?? '').trim();
+    const question = String(obj.question ?? 'Select the grammatically accurate option to complete the sentence.').trim();
+    if (passage.length < 25 || !Array.isArray(obj.choices) || obj.choices.length !== 4) return null;
+    const choices: { key: string; text: string }[] = [];
+    const seen = new Set<string>();
+    for (const rawChoice of obj.choices) {
+      if (!rawChoice || typeof rawChoice !== 'object') return null;
+      const c = rawChoice as Record<string, unknown>;
+      const key = String(c.key ?? '').trim().toUpperCase();
+      const text = String(c.text ?? '').trim();
+      if (!/^[A-D]$/.test(key) || seen.has(key) || text.length < 1) return null;
+      seen.add(key);
+      choices.push({ key, text });
+    }
+    const rawAns = String(obj.correctAnswer ?? '').trim();
+    const ansMatch = rawAns.match(/^(?:answer\s*[:\-]\s*)?\(?([A-D])\)?(?:[\.\)\s]|$)/i);
+    const normalizedAns = ansMatch ? ansMatch[1].toUpperCase() : '';
+    if (!normalizedAns || !seen.has(normalizedAns)) return null;
+    return {
+      title: String(obj.title ?? 'Grammar Drill').trim() || 'Grammar Drill',
+      passage,
+      question,
+      choices,
+      correctAnswer: normalizedAns,
+      evidenceSpan: String(obj.evidenceSpan ?? '').trim(),
+      explanationKo: String(obj.explanationKo ?? '').trim(),
+      explanationEn: String(obj.explanationEn ?? '').trim(),
+    };
+  };
+
+  let validItem: ReturnType<typeof validateGrammarMcq> = null;
   let modelUsed = 'grammar-verified-fallback';
 
   if (overrides.localCli) {
@@ -2405,7 +2453,7 @@ Return ONLY valid JSON:
       userPrompt,
     });
     if (cli.ok && cli.parsed) {
-      validItem = validateGeneratedMcq(cli.parsed);
+      validItem = validateGrammarMcq(cli.parsed);
       if (validItem) modelUsed = cli.modelId;
     }
   }
@@ -2418,7 +2466,7 @@ Return ONLY valid JSON:
       temperature: 0.45,
     });
     if (byokRes.ok && byokRes.parsed) {
-      validItem = validateGeneratedMcq(byokRes.parsed);
+      validItem = validateGrammarMcq(byokRes.parsed);
       if (validItem) modelUsed = byokRes.modelId;
     }
   }
@@ -2431,12 +2479,61 @@ Return ONLY valid JSON:
       temperature: 0.45,
     });
     if (cloud.ok && cloud.parsed) {
-      validItem = validateGeneratedMcq(cloud.parsed);
+      validItem = validateGrammarMcq(cloud.parsed);
       if (validItem) modelUsed = cloud.modelId;
     }
   }
 
-  const fallback = {
+  const GRAMMAR_FALLBACK_BY_CAT: Record<string, {
+    passage: string;
+    question: string;
+    choices: { key: string; text: string }[];
+    correctAnswer: string;
+    explanationKo: string;
+    explanationEn: string;
+  }> = {
+    articles: {
+      passage: 'Researchers proposed _______ innovative desalination membrane that reduces energy consumption across arid coastal regions.',
+      question: 'Select the grammatically accurate option to complete the sentence.',
+      choices: [
+        { key: 'A', text: 'a' },
+        { key: 'B', text: 'an' },
+        { key: 'C', text: 'Ø (no article)' },
+        { key: 'D', text: 'many' },
+      ],
+      correctAnswer: 'B',
+      explanationKo: '모음 발음으로 시작하는 단수 가산명사구(innovative desalination membrane) 앞에는 부정관사 "an"을 사용합니다.',
+      explanationEn: 'Use the indefinite article "an" before a singular countable noun phrase beginning with a vowel sound ("innovative").',
+    },
+    agreement: {
+      passage: 'A growing body of longitudinal studies on urban tree canopies _______ that shaded corridors significantly lower summer heat stress.',
+      question: 'Select the grammatically accurate option to complete the sentence.',
+      choices: [
+        { key: 'A', text: 'indicate' },
+        { key: 'B', text: 'indicates' },
+        { key: 'C', text: 'are indicating' },
+        { key: 'D', text: 'were indicated' },
+      ],
+      correctAnswer: 'B',
+      explanationKo: '주어의 핵심 명사가 단수 "A growing body"이므로 단수 동사 "indicates"가 호응합니다.',
+      explanationEn: 'The head noun of the subject is singular ("A growing body"), requiring the singular verb "indicates".',
+    },
+    tense: {
+      passage: 'By the time the municipal transit audit concluded in 2024, ridership on the northern light-rail line _______ by nearly thirty percent.',
+      question: 'Select the grammatically accurate option to complete the sentence.',
+      choices: [
+        { key: 'A', text: 'had risen' },
+        { key: 'B', text: 'has risen' },
+        { key: 'C', text: 'rises' },
+        { key: 'D', text: 'will rise' },
+      ],
+      correctAnswer: 'A',
+      explanationKo: '과거 기준 시점("concluded in 2024")보다 먼저 완료된 변화를 나타내므로 과거완료 "had risen"이 정확합니다.',
+      explanationEn: 'Use the past perfect ("had risen") for an action completed prior to a past reference point ("concluded in 2024").',
+    },
+  };
+
+  const defaultFallback = {
     passage:
       'Had the municipal grid operators installed distributed storage earlier, the summer heatwave _______ far fewer voltage drops.',
     question: 'Select the grammatically accurate option to complete the sentence.',
@@ -2450,6 +2547,7 @@ Return ONLY valid JSON:
     explanationKo: '"Had + S + p.p." 가정법 과거완료 도치 구문은 주절에 would have + p.p.가 호응합니다.',
     explanationEn: 'Inverted past counterfactual ("Had ... installed") pairs with "would have triggered".',
   };
+  const fallback = GRAMMAR_FALLBACK_BY_CAT[category] ?? defaultFallback;
 
   const finalItem = validItem ?? fallback;
   res.json({

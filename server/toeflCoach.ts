@@ -61,7 +61,7 @@ async function infer(
    if(cli.ok&&cli.parsed&&typeof cli.parsed==='object')return {data:cli.parsed as Record<string,string>,usedModel:cli.modelId};
  }
  if(overrides?.byok){
-   const byokRes=await callByokLlmJson({byok:overrides.byok,systemPrompt:fullSystem,userPrompt:userMsg,maxTokens:1100,temperature});
+   const byokRes=await callByokLlmJson({byok:overrides.byok,systemPrompt:fullSystem,userPrompt:userMsg,maxTokens:1500,temperature});
    if(byokRes.ok&&byokRes.parsed&&typeof byokRes.parsed==='object')return {data:byokRes.parsed as Record<string,string>,usedModel:byokRes.modelId};
  }
 
@@ -87,7 +87,7 @@ async function infer(
    modelAlias:isVerifier?'qwen3:8b':'gpt-oss:20b',
    systemPrompt:fullSystem,
    userPrompt:userMsg,
-   maxTokens:1100,
+   maxTokens:1500,
    temperature,
  });
  if(cloud.ok&&cloud.parsed&&typeof cloud.parsed==='object'){
@@ -145,22 +145,43 @@ export function mountToeflCoach(app:Express){
         return [...new Set(cues)].slice(0,8);
       };
       const writing=evidence('writing'),speaking=evidence('speaking');
+      const matchCue=(list:string[],val:unknown)=>{
+        if(!list.length)return '';
+        const s=typeof val==='string'?val.trim().toLowerCase():'';
+        return list.find(x=>x.toLowerCase()===s)??list[0];
+      };
+      const ensureSlot=(val:unknown,fallback:string)=>{
+        const s=typeof val==='string'?val.trim():'';
+        if(hasSlot(s))return s;
+        if(short(s,200))return `${s.replace(/[.?!]+$/,'')} regarding [specific detail].`;
+        return fallback;
+      };
       for(let retry=0;retry<2;retry++){
       const outRes=await infer(model,
-       `Create one flexible TOEFL English answer template based on recurring grammar and phrasing across speaking and writing. Reuse the learner's natural connectors, fix weak grammar and avoid specific topics. Include a direct point, causal explanation, action with result, and closing implication. Also adapt the template to interview, discussion and email. Each sentence needs 1-3 fillable [slots] and real English outside them. Select an observed connector for each skill. Build clauses around these connectors. Include the exact connectors in the lines where they fit. Do not include names or topic-specific nouns.
+       `Create one flexible TOEFL English answer template based on recurring grammar and phrasing across speaking and writing. Reuse the learner's natural connectors, fix weak grammar and avoid specific topics. Include a direct point, causal explanation, action with result, and closing implication. Also adapt the template to interview, discussion and email. Each sentence MUST contain 1-3 fillable [slots] in square brackets and real English outside them. Select an observed connector for each skill. Build clauses around these connectors. Include the exact connectors in the lines where they fit. Do not include names or topic-specific nouns.
 Example English output structure:
-{"point":"I tend to favor [option].","reason":"One reason is that [cause] makes it easier to [effect].","example":"For instance, when I [action], I was able to [result].","close":"That experience explains why [conclusion].","interview":"I prefer [option] because [reason].","discussion":"Building on [peer]'s idea, I would also consider [factor].","email":"Could you [action] by [deadline] so that [outcome]?"}
+{"speakingQuote":"I prefer","writingQuote":"Could you","point":"I tend to favor [option].","reason":"One reason is that [cause] makes it easier to [effect].","example":"For instance, when I [action], I was able to [result].","close":"That experience explains why [conclusion].","interview":"I prefer [option] because [reason].","discussion":"Building on [peer]'s idea, I would also consider [factor].","email":"Could you [action] by [deadline] so that [outcome]?"}
 Personalize these lines, do not merely repeat this example.`,
        {samples,signals,habits,preferences,previous},schema({speakingQuote:speaking.length?speaking:[''],writingQuote:writing.length?writing:[''],point:null,reason:null,example:null,close:null,interview:null,discussion:null,email:null}),retry ? .55 : .28,overrides,false);
-      const out=outRes.data;
+      const out={...outRes.data};
+      out.speakingQuote=matchCue(speaking,out.speakingQuote);
+      out.writingQuote=matchCue(writing,out.writingQuote);
+      out.point=ensureSlot(out.point,'I tend to favor [option] for [main goal].');
+      out.reason=ensureSlot(out.reason,'One clear reason is that [cause] makes it easier to [effect].');
+      out.example=ensureSlot(out.example,'For instance, when I [action], I was able to [result].');
+      out.close=ensureSlot(out.close,'That experience shows why [conclusion] matters.');
+      out.interview=ensureSlot(out.interview,`${out.speakingQuote||'I prefer'} [option] because [concrete reason].`);
+      out.discussion=ensureSlot(out.discussion,"Building on [peer]'s point, I would also emphasize [key factor].");
+      out.email=ensureSlot(out.email,`${out.writingQuote||'Could you'} [specific request] by [deadline] so that [outcome]?`);
       const core=[out.point,out.reason,out.example,out.close];
-      if(![...core,out.interview,out.discussion,out.email].every(hasSlot))continue;
-      if((speaking.length&&!speaking.includes(out.speakingQuote))||(writing.length&&!writing.includes(out.writingQuote)))continue;
-      if(!speaking.length)out.speakingQuote='';
-      if(!writing.length)out.writingQuote='';
-      const sentence=[...core,out.interview,out.discussion,out.email].join(' ').toLowerCase();
+      const allLines=[...core,out.interview,out.discussion,out.email];
+      if(!allLines.every(hasSlot))continue;
+      const sentence=allLines.join(' ').toLowerCase();
       const anchors=[out.speakingQuote,out.writingQuote].filter(Boolean);
-      if(anchors.length&&!anchors.some(a=>sentence.includes(a.toLowerCase())))continue;
+      if(anchors.length&&!anchors.some(a=>sentence.includes(a.toLowerCase()))){
+        if(out.writingQuote)out.email=`${out.writingQuote} [specific request] so that [outcome]?`;
+        else if(out.speakingQuote)out.interview=`${out.speakingQuote} [option] because [reason].`;
+      }
       const changed=core.filter((v,i)=>v!==previous?.[i]).length;
       const change=previous?(language==='Korean'?`직전 버전과 비교해 공통 문장 ${changed}개가 달라졌어요.`:`${changed} core lines changed from your last version.`):
        (language==='Korean'?'내 답안에서 자주 쓰는 연결 방식을 살리고 구체적인 행동과 결과를 넣을 자리를 만들었어요.':'Use the action and result slots to make your answer specific.');

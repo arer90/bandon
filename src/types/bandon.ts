@@ -160,6 +160,7 @@ export interface FSRSCard {
   reps: number;
   nextReviewLabel: BilingualText;
   source: string;
+  lastReviewedDate?: string;
 }
 
 export interface HermesToolPermission {

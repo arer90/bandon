@@ -4059,7 +4059,7 @@ async function infer(name, system, input, format, temperature = 0.15, overrides,
     if (cli.ok && cli.parsed && typeof cli.parsed === "object") return { data: cli.parsed, usedModel: cli.modelId };
   }
   if (overrides?.byok) {
-    const byokRes = await callByokLlmJson({ byok: overrides.byok, systemPrompt: fullSystem, userPrompt: userMsg, maxTokens: 1100, temperature });
+    const byokRes = await callByokLlmJson({ byok: overrides.byok, systemPrompt: fullSystem, userPrompt: userMsg, maxTokens: 1500, temperature });
     if (byokRes.ok && byokRes.parsed && typeof byokRes.parsed === "object") return { data: byokRes.parsed, usedModel: byokRes.modelId };
   }
   if (!process.env.VERCEL) {
@@ -4092,7 +4092,7 @@ async function infer(name, system, input, format, temperature = 0.15, overrides,
     modelAlias: isVerifier ? "qwen3:8b" : "gpt-oss:20b",
     systemPrompt: fullSystem,
     userPrompt: userMsg,
-    maxTokens: 1100,
+    maxTokens: 1500,
     temperature
   });
   if (cloud.ok && cloud.parsed && typeof cloud.parsed === "object") {
@@ -4177,12 +4177,23 @@ function mountToeflCoach(app2) {
           return [...new Set(cues)].slice(0, 8);
         };
         const writing2 = evidence("writing"), speaking2 = evidence("speaking");
+        const matchCue = (list, val) => {
+          if (!list.length) return "";
+          const s2 = typeof val === "string" ? val.trim().toLowerCase() : "";
+          return list.find((x) => x.toLowerCase() === s2) ?? list[0];
+        };
+        const ensureSlot = (val, fallback) => {
+          const s2 = typeof val === "string" ? val.trim() : "";
+          if (hasSlot(s2)) return s2;
+          if (short(s2, 200)) return `${s2.replace(/[.?!]+$/, "")} regarding [specific detail].`;
+          return fallback;
+        };
         for (let retry = 0; retry < 2; retry++) {
           const outRes = await infer(
             model,
-            `Create one flexible TOEFL English answer template based on recurring grammar and phrasing across speaking and writing. Reuse the learner's natural connectors, fix weak grammar and avoid specific topics. Include a direct point, causal explanation, action with result, and closing implication. Also adapt the template to interview, discussion and email. Each sentence needs 1-3 fillable [slots] and real English outside them. Select an observed connector for each skill. Build clauses around these connectors. Include the exact connectors in the lines where they fit. Do not include names or topic-specific nouns.
+            `Create one flexible TOEFL English answer template based on recurring grammar and phrasing across speaking and writing. Reuse the learner's natural connectors, fix weak grammar and avoid specific topics. Include a direct point, causal explanation, action with result, and closing implication. Also adapt the template to interview, discussion and email. Each sentence MUST contain 1-3 fillable [slots] in square brackets and real English outside them. Select an observed connector for each skill. Build clauses around these connectors. Include the exact connectors in the lines where they fit. Do not include names or topic-specific nouns.
 Example English output structure:
-{"point":"I tend to favor [option].","reason":"One reason is that [cause] makes it easier to [effect].","example":"For instance, when I [action], I was able to [result].","close":"That experience explains why [conclusion].","interview":"I prefer [option] because [reason].","discussion":"Building on [peer]'s idea, I would also consider [factor].","email":"Could you [action] by [deadline] so that [outcome]?"}
+{"speakingQuote":"I prefer","writingQuote":"Could you","point":"I tend to favor [option].","reason":"One reason is that [cause] makes it easier to [effect].","example":"For instance, when I [action], I was able to [result].","close":"That experience explains why [conclusion].","interview":"I prefer [option] because [reason].","discussion":"Building on [peer]'s idea, I would also consider [factor].","email":"Could you [action] by [deadline] so that [outcome]?"}
 Personalize these lines, do not merely repeat this example.`,
             { samples, signals, habits, preferences, previous },
             schema({ speakingQuote: speaking2.length ? speaking2 : [""], writingQuote: writing2.length ? writing2 : [""], point: null, reason: null, example: null, close: null, interview: null, discussion: null, email: null }),
@@ -4190,15 +4201,25 @@ Personalize these lines, do not merely repeat this example.`,
             overrides,
             false
           );
-          const out = outRes.data;
+          const out = { ...outRes.data };
+          out.speakingQuote = matchCue(speaking2, out.speakingQuote);
+          out.writingQuote = matchCue(writing2, out.writingQuote);
+          out.point = ensureSlot(out.point, "I tend to favor [option] for [main goal].");
+          out.reason = ensureSlot(out.reason, "One clear reason is that [cause] makes it easier to [effect].");
+          out.example = ensureSlot(out.example, "For instance, when I [action], I was able to [result].");
+          out.close = ensureSlot(out.close, "That experience shows why [conclusion] matters.");
+          out.interview = ensureSlot(out.interview, `${out.speakingQuote || "I prefer"} [option] because [concrete reason].`);
+          out.discussion = ensureSlot(out.discussion, "Building on [peer]'s point, I would also emphasize [key factor].");
+          out.email = ensureSlot(out.email, `${out.writingQuote || "Could you"} [specific request] by [deadline] so that [outcome]?`);
           const core = [out.point, out.reason, out.example, out.close];
-          if (![...core, out.interview, out.discussion, out.email].every(hasSlot)) continue;
-          if (speaking2.length && !speaking2.includes(out.speakingQuote) || writing2.length && !writing2.includes(out.writingQuote)) continue;
-          if (!speaking2.length) out.speakingQuote = "";
-          if (!writing2.length) out.writingQuote = "";
-          const sentence = [...core, out.interview, out.discussion, out.email].join(" ").toLowerCase();
+          const allLines = [...core, out.interview, out.discussion, out.email];
+          if (!allLines.every(hasSlot)) continue;
+          const sentence = allLines.join(" ").toLowerCase();
           const anchors = [out.speakingQuote, out.writingQuote].filter(Boolean);
-          if (anchors.length && !anchors.some((a) => sentence.includes(a.toLowerCase()))) continue;
+          if (anchors.length && !anchors.some((a) => sentence.includes(a.toLowerCase()))) {
+            if (out.writingQuote) out.email = `${out.writingQuote} [specific request] so that [outcome]?`;
+            else if (out.speakingQuote) out.interview = `${out.speakingQuote} [option] because [reason].`;
+          }
           const changed = core.filter((v2, i) => v2 !== previous?.[i]).length;
           const change = previous ? language2 === "Korean" ? `\uC9C1\uC804 \uBC84\uC804\uACFC \uBE44\uAD50\uD574 \uACF5\uD1B5 \uBB38\uC7A5 ${changed}\uAC1C\uAC00 \uB2EC\uB77C\uC84C\uC5B4\uC694.` : `${changed} core lines changed from your last version.` : language2 === "Korean" ? "\uB0B4 \uB2F5\uC548\uC5D0\uC11C \uC790\uC8FC \uC4F0\uB294 \uC5F0\uACB0 \uBC29\uC2DD\uC744 \uC0B4\uB9AC\uACE0 \uAD6C\uCCB4\uC801\uC778 \uD589\uB3D9\uACFC \uACB0\uACFC\uB97C \uB123\uC744 \uC790\uB9AC\uB97C \uB9CC\uB4E4\uC5C8\uC5B4\uC694." : "Use the action and result slots to make your answer specific.";
           res.json({ ...out, core, change, model: outRes.usedModel });
@@ -5207,13 +5228,70 @@ async function runExternalWebAndDictLookup(query) {
   } catch {
   }
   const localExact = RICH_FSRS_VOCAB_DECK.find((v2) => v2.word.toLowerCase() === singleWord);
+  if (localExact) {
+    return {
+      query: clean,
+      source: "BandOn Academic FSRS Dictionary",
+      liveExternalApi: false,
+      definition: `${localExact.meaning.en} (${localExact.meaning.ko})`,
+      phonetic: localExact.ipa,
+      example: localExact.exampleSentence,
+      bandonMatches
+    };
+  }
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 3e3);
+    const wResp = await fetch(
+      `https://en.wiktionary.org/api/rest_v1/page/definition/${encodeURIComponent(singleWord)}`,
+      { signal: ctrl.signal, headers: { "User-Agent": "BandOn-Study-App/1.0" } }
+    );
+    clearTimeout(timer);
+    if (wResp.ok) {
+      const wJson = await wResp.json();
+      const rawHtml = wJson.en?.[0]?.definitions?.[0]?.definition;
+      if (rawHtml) {
+        const plainDef = rawHtml.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
+        if (plainDef.length >= 6) {
+          return {
+            query: clean,
+            source: "Wiktionary External REST API",
+            liveExternalApi: true,
+            definition: plainDef.slice(0, 260),
+            bandonMatches
+          };
+        }
+      }
+    }
+  } catch {
+  }
+  try {
+    const aiDict = await callCloudFreeLlmJson({
+      modelAlias: "qwen3:8b",
+      systemPrompt: 'You are a concise TOEFL/IELTS/GRE English-Korean academic dictionary. Return ONLY valid JSON: {"definition":"short English meaning (\uAC04\uACB0\uD55C \uD55C\uAD6D\uC5B4 \uB73B)","phonetic":"/ipa/","example":"short academic example sentence"}',
+      userPrompt: `Define the academic English word: "${singleWord}"`,
+      maxTokens: 220,
+      temperature: 0.1
+    });
+    const parsed = aiDict.parsed;
+    if (aiDict.ok && typeof parsed?.definition === "string" && parsed.definition.trim().length >= 5) {
+      return {
+        query: clean,
+        source: `BandOn AI Academic Dictionary (${aiDict.modelId})`,
+        liveExternalApi: true,
+        definition: parsed.definition.trim().slice(0, 260),
+        phonetic: typeof parsed.phonetic === "string" ? parsed.phonetic.trim() : void 0,
+        example: typeof parsed.example === "string" ? parsed.example.trim() : void 0,
+        bandonMatches
+      };
+    }
+  } catch {
+  }
   return {
     query: clean,
     source: "BandOn Local Academic Dictionary (Offline Fallback)",
     liveExternalApi: false,
-    definition: localExact ? `${localExact.meaning.en} (${localExact.meaning.ko})` : `Academic search fallback for "${clean}" \u2014 matched ${bandonMatches.length} BandOn study entries.`,
-    phonetic: localExact?.ipa,
-    example: localExact?.exampleSentence,
+    definition: `Academic search fallback for "${clean}" \u2014 matched ${bandonMatches.length} BandOn study entries.`,
     bandonMatches
   };
 }
@@ -7525,14 +7603,15 @@ app.post("/api/v1/open-content/recommend-vocab", async (req, res) => {
     res.status(gw.statusCode).json({ ok: false, error: gw.error });
     return;
   }
-  const sysPrompt = `You are a ${exam.toUpperCase()} Lexical Resource coach. Recommend 5 high-frequency, high-scoring (CEFR C1/C2) exam vocabulary words that directly boost exam scores (Band 8.0+ / TOEFL 5.5+ / GRE 160+).
+  const targetBandLabel = exam === "ielts" ? "IELTS Band 8.0+ / C1\u2013C2" : exam === "gre" ? "GRE Verbal 162+ / C2" : "TOEFL 5.5+ / C1\u2013C2";
+  const sysPrompt = `You are a ${exam.toUpperCase()} Lexical Resource coach. Recommend EXACTLY 5 high-frequency, high-scoring (strictly CEFR C1/C2 \u2014 NEVER B1/B2 words like crucial, effective, adverse, challenge, important, good, bad) exam vocabulary words that directly boost ${exam.toUpperCase()} scores (${targetBandLabel}).
 Return ONLY valid JSON:
-{"items":[{"word":"...","ipa":"/..../","bandBoostLabel":"TOEFL 5.5+ / C1","replacesBasic":"basic word it upgrades","meaningKo":"concise Korean meaning","meaningEn":"concise English meaning","collocations":["collocation 1","collocation 2"],"exampleSentence":"natural 1-sentence academic example","frequencyTier":"Top-1% High Frequency"}]}
-Provide exactly 5 distinct, high-impact words tailored to the learner's weak topics and basic words.`;
-  const userPrompt = `Exam: ${exam.toUpperCase()}.
+{"items":[{"word":"pivotal","ipa":"/\u02C8p\u026Av.\u0259.t\u0259l/","bandBoostLabel":"${targetBandLabel}","replacesBasic":"very important","meaningKo":"\uC911\uCD94\uC801\uC778, \uACB0\uC815\uC801\uC778","meaningEn":"of decisive importance","collocations":["play a pivotal role","pivotal shift"],"exampleSentence":"Transparent peer review plays a pivotal role in verifying empirical claims.","frequencyTier":"Top-1% High Frequency"}]}
+Provide EXACTLY 5 distinct C1/C2 academic words tailored to ${exam.toUpperCase()}.`;
+  const userPrompt = `Exam: ${exam.toUpperCase()} (bandBoostLabel MUST use "${targetBandLabel}").
 Learner's weak/missed topics: ${weakTopics.length ? weakTopics.join(", ") : "academic science, urban policy, education, environment"}.
 Overused basic words detected in learner's Writing/Speaking: ${basicWordsUsed.length ? basicWordsUsed.join(", ") : "important, good, bad, problem, help, big"}.
-Recommend 5 fresh high-scoring C1/C2 exam vocabulary upgrades in strict JSON.`;
+Recommend EXACTLY 5 fresh C1/C2 exam vocabulary upgrades (e.g., ameliorate, corroborate, ubiquitous, intractable, deleterious, pragmatic, substantiate, exacerbate) in strict JSON.`;
   let items = [];
   let modelUsed = "high-scoring-vocab-verified";
   const extractVocabItems = (parsed) => {
@@ -7542,14 +7621,14 @@ Recommend 5 fresh high-scoring C1/C2 exam vocabulary upgrades in strict JSON.`;
     return arr.filter((x) => Boolean(x && typeof x === "object")).map((x) => ({
       word: String(x.word ?? "").trim(),
       ipa: String(x.ipa ?? "").trim() || `/${String(x.word ?? "").toLowerCase()}/`,
-      bandBoostLabel: String(x.bandBoostLabel ?? `${exam.toUpperCase()} C1/C2`).trim(),
+      bandBoostLabel: targetBandLabel,
       replacesBasic: String(x.replacesBasic ?? "basic expression").trim(),
       meaningKo: String(x.meaningKo ?? "").trim(),
       meaningEn: String(x.meaningEn ?? "").trim(),
       collocations: Array.isArray(x.collocations) ? x.collocations.map((c) => String(c).trim()).filter(Boolean).slice(0, 3) : [],
       exampleSentence: String(x.exampleSentence ?? "").trim(),
       frequencyTier: String(x.frequencyTier ?? "High-Scoring Academic").trim()
-    })).filter((x) => x.word.length >= 3 && (x.meaningKo.length >= 2 || x.meaningEn.length >= 4)).slice(0, 5);
+    })).filter((x) => x.word.length >= 4 && (x.meaningKo.length >= 2 || x.meaningEn.length >= 4)).slice(0, 5);
   };
   if (overrides.localCli) {
     const cli = await callLocalSubscriptionCliJson({
@@ -7597,8 +7676,16 @@ Recommend 5 fresh high-scoring C1/C2 exam vocabulary upgrades in strict JSON.`;
       }
     }
   }
-  if (items.length === 0) {
-    items = HIGH_SCORING_VOCAB_FALLBACK[exam] ?? HIGH_SCORING_VOCAB_FALLBACK.toefl2026;
+  if (items.length < 5) {
+    const pool = HIGH_SCORING_VOCAB_FALLBACK[exam] ?? HIGH_SCORING_VOCAB_FALLBACK.toefl2026;
+    const seen = new Set(items.map((x) => x.word.toLowerCase()));
+    for (const fb of pool) {
+      if (items.length >= 5) break;
+      if (!seen.has(fb.word.toLowerCase())) {
+        items.push({ ...fb, bandBoostLabel: targetBandLabel });
+        seen.add(fb.word.toLowerCase());
+      }
+    }
   }
   res.json({
     ok: true,
@@ -7728,6 +7815,38 @@ app.post("/api/v1/open-content/generate-grammar", async (req, res) => {
 Return ONLY valid JSON:
 {"title":"Grammar Drill","passage":"Academic English sentence with a single blank _______ (at least 45 characters)","question":"Select the grammatically accurate option to complete the sentence.","choices":[{"key":"A","text":"..."},{"key":"B","text":"..."},{"key":"C","text":"..."},{"key":"D","text":"..."}],"correctAnswer":"A","evidenceSpan":"key grammar trigger phrase","explanationKo":"1-2 sentence Korean grammar rule explanation","explanationEn":"1-2 sentence English grammar explanation"}`;
   const userPrompt = `Create 1 brand-new academic exam grammar question testing: "${categoryLabel}" (${category}). Ensure exactly ONE choice is grammatically valid.`;
+  const validateGrammarMcq = (candidate) => {
+    if (!candidate || typeof candidate !== "object") return null;
+    const obj = candidate;
+    const passage = String(obj.passage ?? obj.sentence ?? "").trim();
+    const question = String(obj.question ?? "Select the grammatically accurate option to complete the sentence.").trim();
+    if (passage.length < 25 || !Array.isArray(obj.choices) || obj.choices.length !== 4) return null;
+    const choices = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (const rawChoice of obj.choices) {
+      if (!rawChoice || typeof rawChoice !== "object") return null;
+      const c = rawChoice;
+      const key = String(c.key ?? "").trim().toUpperCase();
+      const text = String(c.text ?? "").trim();
+      if (!/^[A-D]$/.test(key) || seen.has(key) || text.length < 1) return null;
+      seen.add(key);
+      choices.push({ key, text });
+    }
+    const rawAns = String(obj.correctAnswer ?? "").trim();
+    const ansMatch = rawAns.match(/^(?:answer\s*[:\-]\s*)?\(?([A-D])\)?(?:[\.\)\s]|$)/i);
+    const normalizedAns = ansMatch ? ansMatch[1].toUpperCase() : "";
+    if (!normalizedAns || !seen.has(normalizedAns)) return null;
+    return {
+      title: String(obj.title ?? "Grammar Drill").trim() || "Grammar Drill",
+      passage,
+      question,
+      choices,
+      correctAnswer: normalizedAns,
+      evidenceSpan: String(obj.evidenceSpan ?? "").trim(),
+      explanationKo: String(obj.explanationKo ?? "").trim(),
+      explanationEn: String(obj.explanationEn ?? "").trim()
+    };
+  };
   let validItem = null;
   let modelUsed = "grammar-verified-fallback";
   if (overrides.localCli) {
@@ -7737,7 +7856,7 @@ Return ONLY valid JSON:
       userPrompt
     });
     if (cli.ok && cli.parsed) {
-      validItem = validateGeneratedMcq(cli.parsed);
+      validItem = validateGrammarMcq(cli.parsed);
       if (validItem) modelUsed = cli.modelId;
     }
   }
@@ -7750,7 +7869,7 @@ Return ONLY valid JSON:
       temperature: 0.45
     });
     if (byokRes.ok && byokRes.parsed) {
-      validItem = validateGeneratedMcq(byokRes.parsed);
+      validItem = validateGrammarMcq(byokRes.parsed);
       if (validItem) modelUsed = byokRes.modelId;
     }
   }
@@ -7763,11 +7882,52 @@ Return ONLY valid JSON:
       temperature: 0.45
     });
     if (cloud.ok && cloud.parsed) {
-      validItem = validateGeneratedMcq(cloud.parsed);
+      validItem = validateGrammarMcq(cloud.parsed);
       if (validItem) modelUsed = cloud.modelId;
     }
   }
-  const fallback = {
+  const GRAMMAR_FALLBACK_BY_CAT = {
+    articles: {
+      passage: "Researchers proposed _______ innovative desalination membrane that reduces energy consumption across arid coastal regions.",
+      question: "Select the grammatically accurate option to complete the sentence.",
+      choices: [
+        { key: "A", text: "a" },
+        { key: "B", text: "an" },
+        { key: "C", text: "\xD8 (no article)" },
+        { key: "D", text: "many" }
+      ],
+      correctAnswer: "B",
+      explanationKo: '\uBAA8\uC74C \uBC1C\uC74C\uC73C\uB85C \uC2DC\uC791\uD558\uB294 \uB2E8\uC218 \uAC00\uC0B0\uBA85\uC0AC\uAD6C(innovative desalination membrane) \uC55E\uC5D0\uB294 \uBD80\uC815\uAD00\uC0AC "an"\uC744 \uC0AC\uC6A9\uD569\uB2C8\uB2E4.',
+      explanationEn: 'Use the indefinite article "an" before a singular countable noun phrase beginning with a vowel sound ("innovative").'
+    },
+    agreement: {
+      passage: "A growing body of longitudinal studies on urban tree canopies _______ that shaded corridors significantly lower summer heat stress.",
+      question: "Select the grammatically accurate option to complete the sentence.",
+      choices: [
+        { key: "A", text: "indicate" },
+        { key: "B", text: "indicates" },
+        { key: "C", text: "are indicating" },
+        { key: "D", text: "were indicated" }
+      ],
+      correctAnswer: "B",
+      explanationKo: '\uC8FC\uC5B4\uC758 \uD575\uC2EC \uBA85\uC0AC\uAC00 \uB2E8\uC218 "A growing body"\uC774\uBBC0\uB85C \uB2E8\uC218 \uB3D9\uC0AC "indicates"\uAC00 \uD638\uC751\uD569\uB2C8\uB2E4.',
+      explanationEn: 'The head noun of the subject is singular ("A growing body"), requiring the singular verb "indicates".'
+    },
+    tense: {
+      passage: "By the time the municipal transit audit concluded in 2024, ridership on the northern light-rail line _______ by nearly thirty percent.",
+      question: "Select the grammatically accurate option to complete the sentence.",
+      choices: [
+        { key: "A", text: "had risen" },
+        { key: "B", text: "has risen" },
+        { key: "C", text: "rises" },
+        { key: "D", text: "will rise" }
+      ],
+      correctAnswer: "A",
+      explanationKo: '\uACFC\uAC70 \uAE30\uC900 \uC2DC\uC810("concluded in 2024")\uBCF4\uB2E4 \uBA3C\uC800 \uC644\uB8CC\uB41C \uBCC0\uD654\uB97C \uB098\uD0C0\uB0B4\uBBC0\uB85C \uACFC\uAC70\uC644\uB8CC "had risen"\uC774 \uC815\uD655\uD569\uB2C8\uB2E4.',
+      explanationEn: 'Use the past perfect ("had risen") for an action completed prior to a past reference point ("concluded in 2024").'
+    }
+  };
+  const defaultFallback = {
     passage: "Had the municipal grid operators installed distributed storage earlier, the summer heatwave _______ far fewer voltage drops.",
     question: "Select the grammatically accurate option to complete the sentence.",
     choices: [
@@ -7780,6 +7940,7 @@ Return ONLY valid JSON:
     explanationKo: '"Had + S + p.p." \uAC00\uC815\uBC95 \uACFC\uAC70\uC644\uB8CC \uB3C4\uCE58 \uAD6C\uBB38\uC740 \uC8FC\uC808\uC5D0 would have + p.p.\uAC00 \uD638\uC751\uD569\uB2C8\uB2E4.',
     explanationEn: 'Inverted past counterfactual ("Had ... installed") pairs with "would have triggered".'
   };
+  const fallback = GRAMMAR_FALLBACK_BY_CAT[category] ?? defaultFallback;
   const finalItem = validItem ?? fallback;
   res.json({
     ok: true,

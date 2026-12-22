@@ -550,7 +550,7 @@ export function buildDailyMissions(
   const todayWrSp = todayAttempts.filter(
     (a) => a.section === 'writing' || a.section === 'speaking' || a.section === 'awa'
   );
-  const reviewedVocab = memory.fsrsDeck.filter((c) => c.reps > 0).length;
+  const reviewedVocab = memory.fsrsDeck.filter((c) => c.lastReviewedDate === today).length;
 
   return [
     {

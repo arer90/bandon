@@ -17,6 +17,7 @@ export type FSRSRating = 'again' | 'hard' | 'good' | 'easy';
  */
 export function updateFSRSCard(card: FSRSCard, rating: FSRSRating): FSRSCard {
   let { stabilityDays, difficulty, reps } = card;
+  const todayIso = new Date().toISOString().slice(0, 10);
   reps += 1;
 
   if (rating === 'again') {
@@ -27,6 +28,7 @@ export function updateFSRSCard(card: FSRSCard, rating: FSRSRating): FSRSCard {
       stabilityDays,
       difficulty,
       reps,
+      lastReviewedDate: todayIso,
       nextReviewLabel: { ko: '오늘 세션 끝 (10분 후)', en: 'End of session (10 min)' },
     };
   }
@@ -48,6 +50,7 @@ export function updateFSRSCard(card: FSRSCard, rating: FSRSRating): FSRSCard {
     stabilityDays,
     difficulty,
     reps,
+    lastReviewedDate: todayIso,
     nextReviewLabel: {
       ko: `${roundedDays}일 후 FSRS 재점검`,
       en: `FSRS check in ${roundedDays}d`,

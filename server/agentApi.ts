@@ -462,15 +462,80 @@ export async function runExternalWebAndDictLookup(query: string): Promise<{
   }
 
   const localExact = RICH_FSRS_VOCAB_DECK.find((v) => v.word.toLowerCase() === singleWord);
+  if (localExact) {
+    return {
+      query: clean,
+      source: 'BandOn Academic FSRS Dictionary',
+      liveExternalApi: false,
+      definition: `${localExact.meaning.en} (${localExact.meaning.ko})`,
+      phonetic: localExact.ipa,
+      example: localExact.exampleSentence,
+      bandonMatches,
+    };
+  }
+
+  // Secondary live external fallback: Wiktionary REST API (reliable on serverless)
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 3000);
+    const wResp = await fetch(
+      `https://en.wiktionary.org/api/rest_v1/page/definition/${encodeURIComponent(singleWord)}`,
+      { signal: ctrl.signal, headers: { 'User-Agent': 'BandOn-Study-App/1.0' } }
+    );
+    clearTimeout(timer);
+    if (wResp.ok) {
+      const wJson = (await wResp.json()) as {
+        en?: { definitions?: { definition?: string }[] }[];
+      };
+      const rawHtml = wJson.en?.[0]?.definitions?.[0]?.definition;
+      if (rawHtml) {
+        const plainDef = rawHtml.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+        if (plainDef.length >= 6) {
+          return {
+            query: clean,
+            source: 'Wiktionary External REST API',
+            liveExternalApi: true,
+            definition: plainDef.slice(0, 260),
+            bandonMatches,
+          };
+        }
+      }
+    }
+  } catch {
+    // fall through to concise AI dictionary
+  }
+
+  // Tertiary live fallback: Concise Academic AI Dictionary (Groq 20B)
+  try {
+    const aiDict = await callCloudFreeLlmJson({
+      modelAlias: 'qwen3:8b',
+      systemPrompt:
+        'You are a concise TOEFL/IELTS/GRE English-Korean academic dictionary. Return ONLY valid JSON: {"definition":"short English meaning (간결한 한국어 뜻)","phonetic":"/ipa/","example":"short academic example sentence"}',
+      userPrompt: `Define the academic English word: "${singleWord}"`,
+      maxTokens: 220,
+      temperature: 0.1,
+    });
+    const parsed = aiDict.parsed as { definition?: unknown; phonetic?: unknown; example?: unknown } | undefined;
+    if (aiDict.ok && typeof parsed?.definition === 'string' && parsed.definition.trim().length >= 5) {
+      return {
+        query: clean,
+        source: `BandOn AI Academic Dictionary (${aiDict.modelId})`,
+        liveExternalApi: true,
+        definition: parsed.definition.trim().slice(0, 260),
+        phonetic: typeof parsed.phonetic === 'string' ? parsed.phonetic.trim() : undefined,
+        example: typeof parsed.example === 'string' ? parsed.example.trim() : undefined,
+        bandonMatches,
+      };
+    }
+  } catch {
+    // final offline fallback below
+  }
+
   return {
     query: clean,
     source: 'BandOn Local Academic Dictionary (Offline Fallback)',
     liveExternalApi: false,
-    definition: localExact
-      ? `${localExact.meaning.en} (${localExact.meaning.ko})`
-      : `Academic search fallback for "${clean}" — matched ${bandonMatches.length} BandOn study entries.`,
-    phonetic: localExact?.ipa,
-    example: localExact?.exampleSentence,
+    definition: `Academic search fallback for "${clean}" — matched ${bandonMatches.length} BandOn study entries.`,
     bandonMatches,
   };
 }
