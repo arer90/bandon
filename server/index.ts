@@ -342,15 +342,23 @@ app.post('/api/v1/tts/speak', async (req, res) => {
     }
   }
 
-  // 2) Pure Node.js Microsoft Neural Voice (works natively on Vercel Serverless Node 22!)
+  // 2) Pure Node.js Microsoft Neural Voice (24kHz 96kbps — multi-speaker natural dialogue support!)
   const edgeVoice = EDGE_VOICE_MAP[accent] ?? 'en-US-AndrewMultilingualNeural';
+  const partnerVoice =
+    edgeVoice === 'en-US-AndrewMultilingualNeural'
+      ? 'en-US-AvaMultilingualNeural'
+      : edgeVoice === 'en-US-AvaMultilingualNeural'
+        ? 'en-US-AndrewMultilingualNeural'
+        : edgeVoice === 'en-GB-SoniaNeural'
+          ? 'en-GB-RyanNeural'
+          : 'en-GB-SoniaNeural';
   const ratePct = Math.round((speed - 1) * 100);
   const rateStr = `${ratePct >= 0 ? '+' : ''}${ratePct}%`;
 
-  try {
+  const synthesizeEdgeSegment = async (voice: string, segText: string): Promise<Buffer> => {
     const edgeTts = new MsEdgeTTS();
-    await edgeTts.setMetadata(edgeVoice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
-    const { audioStream } = edgeTts.toStream(cleanText, { rate: rateStr });
+    await edgeTts.setMetadata(voice, OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3);
+    const { audioStream } = edgeTts.toStream(segText, { rate: rateStr });
     const chunks: Buffer[] = [];
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error('edge-tts timeout')), 9000);
@@ -364,7 +372,37 @@ app.post('/api/v1/tts/speak', async (req, res) => {
         reject(err);
       });
     });
-    const mp3Buf = Buffer.concat(chunks);
+    return Buffer.concat(chunks);
+  };
+
+  try {
+    const speakerMatches = [
+      ...rawText.matchAll(
+        /(?:^|\n|\s)(Professor|Advisor|Examiner|Interviewer|Receptionist|Librarian|Staff|Student|Woman|Man|Speaker\s*[AB12]):\s*([^\n]+?)(?=(?:\s+(?:Professor|Advisor|Examiner|Interviewer|Receptionist|Librarian|Staff|Student|Woman|Man|Speaker\s*[AB12]):)|\n|$)/gi
+      ),
+    ];
+
+    let mp3Buf: Buffer;
+    if (speakerMatches.length >= 2) {
+      const speakerVoiceMap = new Map<string, string>();
+      const partBuffers: Buffer[] = [];
+      for (const m of speakerMatches.slice(0, 10)) {
+        const spk = m[1].toLowerCase().trim();
+        const line = m[2].replace(/\[[^\]]*\]/g, '').trim();
+        if (!line) continue;
+        if (!speakerVoiceMap.has(spk)) {
+          speakerVoiceMap.set(spk, speakerVoiceMap.size % 2 === 0 ? edgeVoice : partnerVoice);
+        }
+        partBuffers.push(await synthesizeEdgeSegment(speakerVoiceMap.get(spk)!, line));
+      }
+      mp3Buf =
+        partBuffers.length > 0
+          ? Buffer.concat(partBuffers)
+          : await synthesizeEdgeSegment(edgeVoice, cleanText);
+    } else {
+      mp3Buf = await synthesizeEdgeSegment(edgeVoice, cleanText);
+    }
+
     if (mp3Buf.length > 512) {
       if (ttsAudioCache.size > 120) {
         const firstKey = ttsAudioCache.keys().next().value;
@@ -372,7 +410,10 @@ app.post('/api/v1/tts/speak', async (req, res) => {
       }
       ttsAudioCache.set(cacheKey, { buf: mp3Buf, contentType: 'audio/mpeg' });
       res.setHeader('Content-Type', 'audio/mpeg');
-      res.setHeader('X-TTS-Engine', `msedge-neural:${edgeVoice}`);
+      res.setHeader(
+        'X-TTS-Engine',
+        speakerMatches.length >= 2 ? 'msedge-neural-dialogue' : `msedge-neural:${edgeVoice}`
+      );
       res.send(mp3Buf);
       return;
     }

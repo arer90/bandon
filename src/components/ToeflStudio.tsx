@@ -133,6 +133,7 @@ export function ToeflStudio(props:Props){
     const isMcq=Array.isArray(q.choices)&&q.choices.length>=2;
     const taskName=track==='reading'?TASK.read:track==='listening'?TASK.talk:track==='writing'?TASK.discussion:TASK.interview;
     const ansText=isMcq?(q.choices!.find(c=>c.key===q.correctAnswer)?.text??q.choices![0].text):undefined;
+    const audioId = q.audioScript ? `live-tts-${Date.now()}-${idx}` : undefined;
     return {
      id:`ai-mock-${Date.now()}-${idx}`,
      group:`ai-mock-${idx}`,
@@ -142,7 +143,8 @@ export function ToeflStudio(props:Props){
      kind:isMcq?'choice':track==='speaking'?'speech':'essay',
      criterion:'AI Targeted Mini Mock',
      seconds:q.paceSec??(track==='writing'?300:track==='speaking'?45:75),
-     passage:q.audioScript?`[Listening Script]\n${q.audioScript}`:q.passage,
+     passage:q.audioScript?undefined:q.passage,
+     audio:audioId&&q.audioScript?{id:audioId,script:q.audioScript}:undefined,
      question:q.question??q.passage??'Respond clearly with specific support.',
      choices:isMcq?q.choices!.map(c=>c.text):undefined,
      answer:ansText,
@@ -421,6 +423,7 @@ function TestRoom({session,finish,cancel,lang,coachTemplates,universal}:{univers
  const [tokenIds,setTokenIds]=useState<number[]>([]);
  const [audioState,setAudioState]=useState<'loading'|'ready'|'playing'|'heard'|'failed'>('loading');
  const [replayPrompt,setReplayPrompt]=useState(false);
+ const [liveAudioUrl,setLiveAudioUrl]=useState<string|null>(null);
  const ref=useRef<HTMLAudioElement>(null);
  const clips=useRef<Record<string,string>>({});
  const handedOff=useRef(false);
@@ -453,7 +456,38 @@ function TestRoom({session,finish,cancel,lang,coachTemplates,universal}:{univers
  },[]);
  useEffect(()=>()=>{if(!handedOff.current)Object.values(clips.current).forEach(URL.revokeObjectURL)},[]);
  useEffect(()=>{readyAt.current=Date.now();setChecked(false);setTokenIds([]);setRecording(false)},[item.id]);
- useEffect(()=>{setAudioState(item.audio&&heard.current.has(item.audio.id)?'heard':'loading');setReplayPrompt(false)},[item.audio?.id]);
+ useEffect(()=>{
+  setAudioState(item.audio&&heard.current.has(item.audio.id)?'heard':'loading');
+  setReplayPrompt(false);
+  if(!item.audio||!item.audio.id.startsWith('live-tts-')){
+   setLiveAudioUrl(null);
+   return;
+  }
+  let cancelled=false;
+  let objectUrl:string|null=null;
+  setLiveAudioUrl(null);
+  const accent=item.track==='speaking'?'us_female':'us_male';
+  fetch('/api/v1/tts/speak',{
+   method:'POST',
+   headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({text:item.audio.script,accent,speed:1.0}),
+  })
+   .then(async(r)=>{
+    if(!r.ok)throw Error(`TTS HTTP ${r.status}`);
+    const blob=await r.blob();
+    if(cancelled)return;
+    objectUrl=URL.createObjectURL(blob);
+    setLiveAudioUrl(objectUrl);
+    setAudioState('ready');
+   })
+   .catch(()=>{
+    if(!cancelled)setAudioState('failed');
+   });
+  return()=>{
+   cancelled=true;
+   if(objectUrl)URL.revokeObjectURL(objectUrl);
+  };
+ },[item.audio?.id]);
  useEffect(()=>{
    if(!armed||!session.timed||item.track!=='writing') {setPhaseDeadline(null);return}
    const seconds=item.kind==='essay'?item.seconds??600:360;
@@ -543,7 +577,7 @@ function TestRoom({session,finish,cancel,lang,coachTemplates,universal}:{univers
     <article>
      <p className="tb-kicker">{item.task} {!strict&&' · '+rt(labels[session.mode])}</p>
      {needsAudio&&item.audio&&<section className="tb-sound" aria-label={T('문제 음원','Prompt audio')}>
-      <audio key={item.audio.id} ref={ref} preload="auto" src={audioSrc(item.audio.id)}
+      <audio key={item.audio.id+(liveAudioUrl??'')} ref={ref} preload="auto" src={item.audio.id.startsWith('live-tts-')?(liveAudioUrl??undefined):audioSrc(item.audio.id)}
        onCanPlay={()=>setAudioState(a=>a==='loading'?'ready':a)} onPlaying={()=>setAudioState('playing')}
        onEnded={()=>{heard.current.add(item.audio!.id);setAudioState('heard')}}
        onError={()=>setAudioState('failed')}/>
